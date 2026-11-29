@@ -17,6 +17,8 @@ TOP_LEVEL_KEYS = {
     "sizing",
     "water_balance",
     "dry_year_outlook",
+    "risk_assessment",
+    "system_spec",
     "cost",
     "savings",
     "byelaw_check",

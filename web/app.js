@@ -683,6 +683,213 @@
     );
   }
 
+
+  /**
+   * The distribution behind the average: how often the design falls short.
+   * The headline is the 90%-confidence figure, because that is the number a
+   * household can plan around.
+   */
+  function renderRisk(d) {
+    const r = d.risk_assessment;
+    if (!r || !d.water_balance.tank_capacity_litres) return "";
+    const rel = r.reliability_pct;
+    const t = r.tank;
+    const c = r.cloudburst;
+    const prob = r.probability;
+
+    const bar = (label, fraction) =>
+      "<tr><td>" + esc(label) + '</td><td class="n">' + pct(fraction) + "</td>" +
+      '<td><div class="meter"><i style="width:' + Math.round(fraction * 100) + '%"></i></div></td></tr>';
+
+    const tiles = [
+      tile("Covered in 9 years of 10", num(rel.p10, 0) + " <small>%</small>", "the planning figure", "good"),
+      tile("Typical year", num(rel.p50, 0) + " <small>%</small>", "median of " + num(r.simulated_years) + " simulated years"),
+      tile("Worst simulated year", num(rel.worst, 0) + " <small>%</small>", "of non-potable demand"),
+      tile("Days without tank water", num(t.unmet_days_per_year_mean, 0), "per year, on average · up to " + num(t.longest_dry_supply_spell_days_p90, 0) + " days running in a bad year"),
+    ];
+
+    return (
+      '<section class="block">' +
+      sectionTitle("05", "How often it falls short", "daily simulation, " + num(r.simulated_years) + " years") +
+      '<div class="callout ok"><strong>' + esc(r.guarantee.statement) + "</strong></div>" +
+      '<div class="tiles">' + tiles.join("") + "</div>" +
+      '<div class="table-wrap" style="margin-top:16px"><table class="data">' +
+      "<caption>Chance that rainwater covers at least this share of non-potable demand in a year</caption>" +
+      "<tbody>" +
+      bar("at least 50%", prob.reliability_at_least_50_pct) +
+      bar("at least 70%", prob.reliability_at_least_70_pct) +
+      bar("at least 90%", prob.reliability_at_least_90_pct) +
+      "</tbody></table></div>" +
+      '<p class="fineprint" style="margin-top:10px">The monthly balance above says ' +
+      num(r.monthly_model_reliability_pct, 0) + "%; stepping through the days gives " +
+      num(rel.mean, 0) + "% on average, because a monthly step lets a small tank use rain that a daily " +
+      "step would show overflowing (" + num(Math.abs(r.monthly_model_bias_pct_points), 1) +
+      " points). The tank overflows on about " + num(t.overflow_days_per_year_mean, 0) +
+      " days a year. A day of 64.5 mm or more (IMD heavy rain) occurs in " +
+      pct(c.probability_of_heavy_rain_day_in_a_year) + " of years, and the wettest day of a typical year is about " +
+      num(c.wettest_day_mm_p50, 0) + " mm." +
+      (c.recharge_bypass_share_pct !== null
+        ? " A recharge pit of this size would be bypassed by about " + num(c.recharge_bypass_share_pct, 1) + "% of the water sent to it."
+        : "") +
+      "</p><p class='fineprint'>" + esc(r.method) + "</p></section>"
+    );
+  }
+
+  /* ---------------------------------------------- keep it working (live) */
+
+  const TRACK_KEY = "rwh.system";
+
+  function savedSystem() {
+    try {
+      return window.localStorage.getItem(TRACK_KEY);
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function saveSystem(id) {
+    try {
+      if (id) window.localStorage.setItem(TRACK_KEY, id);
+      else window.localStorage.removeItem(TRACK_KEY);
+    } catch (err) {
+      /* private mode: tracking still works for this page view */
+    }
+  }
+
+  function renderTracker(d) {
+    if (!d.water_balance.tank_capacity_litres) return "";
+    return (
+      '<section class="block no-print" id="tracker">' +
+      sectionTitle("06", "Keep it working", "forecast advice and self-calibration") +
+      '<p class="fineprint" style="margin-top:0">Register this design to get weekly advice from the ' +
+      "live rain forecast, and to teach the model how your own roof really performs from tank readings. " +
+      "Only the pin (rounded to about 100 m) and the design are stored, with no name or address.</p>" +
+      '<div id="tracker-body"><button type="button" id="track-btn">Start tracking this system</button></div>' +
+      "</section>"
+    );
+  }
+
+  function trackerPanel(system) {
+    const cap = system.spec.tank_capacity_litres;
+    return (
+      '<div class="track-grid">' +
+      '<div class="field"><label for="tk-date">Date</label>' +
+      '<input type="date" id="tk-date" value="' + new Date().toISOString().slice(0, 10) + '"></div>' +
+      '<div class="field"><label for="tk-pct">Tank level <span class="unit">(% of ' + num(cap) + " L)</span></label>" +
+      '<input type="number" id="tk-pct" min="0" max="100" step="1" placeholder="e.g. 60"></div>' +
+      "</div>" +
+      '<div class="track-actions">' +
+      '<button type="button" id="tk-log">Log reading</button>' +
+      '<button type="button" class="ghost" id="tk-advice">This week\'s advice</button>' +
+      '<button type="button" class="ghost" id="tk-fit">Fit my roof</button>' +
+      '<button type="button" class="ghost" id="tk-forget">Forget this system</button>' +
+      "</div>" +
+      '<div id="tk-out" aria-live="polite"></div>'
+    );
+  }
+
+  function adviceHTML(a) {
+    const tone = { high: "bad", medium: "info", info: "ok" };
+    const actions = a.actions
+      .map(
+        (x) =>
+          '<div class="callout ' + (tone[x.priority] || "info") + '">' + esc(x.message) + "</div>"
+      )
+      .join("");
+    const rows = a.projection
+      .map(
+        (p) =>
+          "<tr><td>" + esc(p.date) + '</td><td class="n">' + num(p.forecast_rain_mm, 1) + '</td><td class="n">' +
+          (p.rain_probability_pct === null ? "—" : num(p.rain_probability_pct, 0) + "%") +
+          '</td><td class="n">' + num(p.tank_level_litres) + '</td><td class="n">' + num(p.tank_level_pct) +
+          '%</td><td class="n">' + num(p.overflow_litres) + "</td></tr>"
+      )
+      .join("");
+    return (
+      actions +
+      '<p class="fineprint">Tank level from ' + esc(a.tank_level_source) + " · about " +
+      num(a.days_of_supply_without_rain, 1) + " days of supply with no rain · roof factor applied " +
+      num(a.roof_efficiency_scale_applied, 2) + "</p>" +
+      '<div class="table-wrap"><table class="data"><caption>Projected tank, litres</caption>' +
+      "<thead><tr><th>Day</th><th class='n'>Rain mm</th><th class='n'>Chance</th><th class='n'>Tank L</th>" +
+      "<th class='n'>Tank %</th><th class='n'>Overflow L</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
+      '<p class="fineprint">' + esc(a.note) + " " + esc(a.forecast_source) + ".</p>"
+    );
+  }
+
+  function calibrationHTML(res) {
+    const c = res.calibration;
+    let out =
+      '<div class="callout ' + (c.status === "fitted" ? "info" : "ok") + '"><strong>' +
+      (c.status === "fitted"
+        ? "Your roof delivers " + num(c.roof_efficiency_scale * 100, 0) + "% of the design assumption " +
+          "(90% range " + num(c.credible_interval_90[0] * 100, 0) + "–" + num(c.credible_interval_90[1] * 100, 0) + "%).</strong> "
+        : "Not enough data yet.</strong> ") +
+      esc(c.interpretation) + "</div>";
+    if (c.guarantee_after) {
+      out +=
+        '<p class="fineprint">Planning figure before: ' + num(c.guarantee_before.reliability_pct, 0) +
+        "% · after fitting your readings: " + num(c.guarantee_after.reliability_pct, 0) +
+        "%. Fitted from " + c.intervals_used + " usable interval(s); typical error fell from " +
+        num(c.rmse_litres_with_design_assumption) + " L to " + num(c.rmse_litres_after_fit) + " L.</p>";
+    }
+    return out;
+  }
+
+  async function wireTracker() {
+    const body = $("tracker-body");
+    if (!body) return;
+    const out = () => $("tk-out");
+    const say = (html) => { out().innerHTML = html; };
+    const fail = (err) => say('<div class="error">' + esc(err.message) + "</div>");
+
+    async function open(id) {
+      const system = await getJSON("/api/systems/" + id);
+      body.innerHTML = trackerPanel(system);
+      $("tk-log").addEventListener("click", async () => {
+        try {
+          const level = numberOrNull("tk-pct");
+          if (level === null) return say('<div class="error">Enter the tank level in percent.</div>');
+          await postJSON("/api/systems/" + id + "/readings", {
+            date: $("tk-date").value, tank_level_pct: level,
+          });
+          say('<div class="callout ok">Reading saved.</div>');
+        } catch (err) { fail(err); }
+      });
+      $("tk-advice").addEventListener("click", async () => {
+        try { say("Checking the forecast…"); say(adviceHTML(await getJSON("/api/systems/" + id + "/advisory"))); }
+        catch (err) { fail(err); }
+      });
+      $("tk-fit").addEventListener("click", async () => {
+        try { say("Replaying the rain…"); say(calibrationHTML(await postJSON("/api/systems/" + id + "/calibrate", {}))); }
+        catch (err) { fail(err); }
+      });
+      $("tk-forget").addEventListener("click", async () => {
+        try {
+          await getJSON("/api/systems/" + id, { method: "DELETE" });
+          saveSystem(null);
+          body.innerHTML = '<button type="button" id="track-btn">Start tracking this system</button>';
+          wireTracker();
+        } catch (err) { fail(err); }
+      });
+    }
+
+    const start = $("track-btn");
+    if (start) {
+      start.addEventListener("click", async () => {
+        start.disabled = true;
+        try {
+          const created = await postJSON("/api/systems", state.lastPayload);
+          saveSystem(created.system.id);
+          await open(created.system.id);
+        } catch (err) {
+          start.disabled = false;
+          body.insertAdjacentHTML("beforeend", '<div class="error">' + esc(err.message) + "</div>");
+        }
+      });
+    }
+  }
+
   function renderCost(d) {
     if (!d.cost.lines.length) return "";
     const c = d.cost;
@@ -724,7 +931,7 @@
 
     return (
       '<section class="block">' +
-      sectionTitle("05", "Cost and saving", "indicative " + d.meta.price_base_year + " rates") +
+      sectionTitle("07", "Cost and saving", "indicative " + d.meta.price_base_year + " rates") +
       '<div class="two-col">' +
       '<div><div class="table-wrap"><table class="data">' +
       "<caption>Capital cost</caption>" +
@@ -761,7 +968,7 @@
 
     return (
       '<section class="block">' +
-      sectionTitle("06", "Byelaw check", b.reference) +
+      sectionTitle("08", "Byelaw check", b.reference) +
       '<div class="callout ' + tone + '"><strong>' + esc(verdict) + ".</strong> " +
       esc(b.reason) + "</div>" +
       '<div class="table-wrap" style="margin-top:14px"><table class="data">' +
@@ -827,7 +1034,7 @@
 
     return (
       '<section class="block">' +
-      sectionTitle("07", "Model and rules", "the two are cross-checked") +
+      sectionTitle("09", "Model and rules", "the two are cross-checked") +
       '<div class="two-col">' +
       specList("This request", ml.note || "", rows) +
       bars +
@@ -838,7 +1045,7 @@
   function renderNotes(d) {
     return (
       '<section class="block">' +
-      sectionTitle("08", "Upkeep and limits", "read before building") +
+      sectionTitle("10", "Upkeep and limits", "read before building") +
       '<div class="two-col">' +
       '<div><h4 style="font-size:.95rem;margin-bottom:8px">Keeping it working</h4>' +
       '<ul class="note-list">' +
@@ -902,6 +1109,8 @@
       renderSpecs(d) +
       renderBalance(d) +
       renderDryYear(d) +
+      renderRisk(d) +
+      renderTracker(d) +
       renderCost(d) +
       renderByelaw(d) +
       renderModel(d) +
@@ -912,6 +1121,7 @@
       "reference estimates, not site measurements. Boundaries and basemap from OpenStreetMap. " +
       "Generated by the recommendation engine v" + esc(d.meta.app_version) + ".</div>";
 
+    wireTracker();
     const printBtn = $("print-btn");
     if (printBtn) printBtn.addEventListener("click", () => window.print());
 
@@ -948,6 +1158,7 @@
     button.disabled = true;
     button.textContent = "Working…";
     try {
+      state.lastPayload = payload;
       renderReport(await postJSON("/api/recommend", payload));
     } catch (err) {
       showError(err.message);

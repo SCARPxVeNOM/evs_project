@@ -18,6 +18,11 @@ DATA_DIR = Path(os.environ.get("RWH_DATA_DIR", PROJECT_ROOT / "data"))
 WEB_DIR = PROJECT_ROOT / "web"
 ML_ARTIFACT_DIR = PROJECT_ROOT / "ml" / "artifacts"
 
+
+def state_dir() -> Path:
+    """Where household systems and tank readings are kept (``RWH_STATE_DIR``)."""
+    return Path(os.environ.get("RWH_STATE_DIR", PROJECT_ROOT / "state"))
+
 MONTH_NAMES = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",

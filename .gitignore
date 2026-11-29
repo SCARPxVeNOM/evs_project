@@ -39,3 +39,4 @@ ml/data/training_data.csv
 Thumbs.db
 desktop.ini
 .DS_Store
+state/

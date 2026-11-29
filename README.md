@@ -1,36 +1,113 @@
-# AI-Based Rainwater Harvesting Recommendation System — Bengaluru
+# Rainwater Harvesting Advisor — Bengaluru
 
-Give it a map pin and a few household details, and it tells you which rainwater
-harvesting structure suits that specific site in Bengaluru, how big it needs to be,
-what it will cost, how much of the household's water it will actually cover month
-by month, and whether it pays for itself.
+A decision-support system for household rainwater harvesting. Given a map pin and a
+few household details, it recommends a structure (storage tank, recharge pit,
+borewell recharge, or a combination), sizes and costs it, and states in plain terms
+how reliably it will perform. Once built, the system continues to work with the
+household: it issues week-ahead advice from the live rain forecast and learns how
+the household's own roof performs from tank readings.
 
 Environmental Science project (BAIP508), Department of AI & ML, BMS Institute of
-Technology & Management. The original project brief is `READMEgovind.pdf`; this file
-documents what was built against it.
+Technology & Management. The original brief is `READMEgovind.pdf`.
 
-> **Planning estimates, not an engineering design.** Every number here is for
-> deciding whether and roughly what to build. A site visit, a soil percolation test
-> and a licensed plumber's drawing are still required before anyone digs.
+> **Planning estimates, not an engineering design.** Every figure is intended to
+> support a decision about whether, and roughly what, to build. A site visit, a
+> soil percolation test and a licensed plumber's drawing remain necessary.
 
 ---
 
-## What it does
+## Contents
 
-1. **Estimates harvestable rainwater** for the location, from the hobli's measured
-   rainfall normal, the roof area and the surface's runoff coefficient, net of
-   first-flush and filter losses.
-2. **Recommends a structure** — storage tank, recharge pit, borewell recharge, or a
-   combination — or says plainly that the roof is too small to be worth it.
-3. **Sizes and costs it**, with an itemised build-up and an indicative price range.
-4. **Compares supply with demand** month by month, reporting what share of
-   non-potable demand is met and how many months are covered in full.
-5. **Reports the water saving**, the payback period, and how much goes back into the
-   aquifer.
-6. **Checks the Karnataka byelaw** — whether harvesting is mandatory for that plot
-   size, and whether the recommended design would comply.
-7. **Tests the design against a dry year**, using the real monthly pattern of the
-   eight driest years on record rather than a flat percentage.
+1. [Capabilities](#capabilities)
+2. [What distinguishes this system](#what-distinguishes-this-system)
+3. [Quick start](#quick-start)
+4. [Methodology](#methodology)
+5. [Data](#data)
+6. [API reference](#api-reference)
+7. [Project layout](#project-layout)
+8. [Testing](#testing)
+9. [Limitations](#limitations)
+10. [Sustainability goals and related work](#sustainability-goals-and-related-work)
+
+---
+
+## Capabilities
+
+| Capability | Description |
+|---|---|
+| Harvest estimate | Hobli-level KSNDMC rainfall, roof area and runoff coefficient, net of first-flush and filter losses (IS 15797). |
+| Structure recommendation | Rule engine with a calibrated ML classifier alongside; disagreements are reported, not hidden. |
+| Sizing and costing | Tank volume, recharge-pit geometry and borewell recharge from the design storm and dry spell; itemised cost, saving and payback. |
+| Byelaw check | Whether harvesting is mandatory for the plot size and whether the design complies with the Karnataka byelaw. |
+| Dry-year outlook | The same build under the real monthly pattern of the eight driest years on record. |
+| **Risk assessment** | Daily stochastic simulation across 2,000 synthetic years: a reliability *distribution* and a 90%-confidence planning figure. |
+| **Forecast advisor** | Week-ahead actions from the live rain forecast and the current tank level. |
+| **Self-calibration** | Fits the delivery of a household's own roof from tank readings, then restates the guarantee. |
+
+---
+
+## What distinguishes this system
+
+Rainwater calculators and installer quotations generally stop at an annual
+estimate, `rainfall × area × runoff coefficient`, produced once, before anything is
+built. Three capabilities here address what that approach leaves out.
+
+### 1. A risk-based performance guarantee
+
+An average hides the years in which a household is actually short of water. The
+risk assessment simulates the tank day by day over thousands of years and reports
+the figure a household can plan around:
+
+> *In 9 years out of 10 this design supplies at least 40% of your non-potable
+> demand from rainwater; the average year supplies 50%.*
+
+The figures above are a worked result of the model for a 111 m² RCC roof with a
+7,500 L tank in south Bengaluru, not a measurement. The same system is reported at 60% by the monthly
+balance; the daily simulation attributes about 10 percentage points of that to the
+monthly time step, which lets a small tank use rain that a daily step shows
+overflowing. That bias was a documented limitation of the original model and is now
+quantified in every report.
+
+The assessment also reports the chance of covering at least 50%, 70% and 90% of
+demand, days per year without tank water, the longest unsupplied spell in a bad
+year, overflow frequency, and cloudburst exposure including the share of water a
+recharge pit would be unable to absorb.
+
+### 2. A forecast-aware advisor
+
+For a registered system the advisor combines the current tank level with the
+Open-Meteo forecast and returns prioritised actions, each citing the forecast
+figure that triggered it:
+
+- heavy rain ahead: clear gutters, first-flush chamber and pit inlet;
+- tank forecast to fill: expected overflow volume, where it will go, and a prompt
+  to use stored water first;
+- tank low with no useful rain forecast: days of supply remaining, and when to
+  arrange a backup;
+- rain approaching: empty the first-flush chamber and check the filter.
+
+Advice is rule-based and explicit about its basis. Forecasts can be wrong, and the
+response says so.
+
+### 3. Self-calibration from the household's own readings
+
+The README of the original project noted that no surveyed installations were
+available to validate the model. This closes that gap one household at a time. A
+household logs the tank level occasionally; the system replays the actual rain
+between readings through the same daily tank model and infers the single factor by
+which the roof's real delivery differs from the design assumption. A leaking gutter
+or clogged filter appears as a factor below 1, and the guarantee is restated
+(illustrative output):
+
+```
+roof delivers 62% of the design assumption (90% range 51-74%)
+planning figure: 40% -> 27%
+```
+
+The fit is Bayesian and deliberately small: one parameter, a prior centred on the
+design value, a stated reading error, and censoring for tanks that read full or
+empty. With few readings the answer stays near the design value and the confidence
+is reported as low.
 
 ---
 
@@ -38,103 +115,107 @@ documents what was built against it.
 
 ```bash
 python -m venv .venv
-.venv\Scripts\activate          # Windows
-source .venv/bin/activate       # Linux / macOS
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
 pip install -r requirements.txt
-python -m ml.train --regenerate # build the training set and the classifier
+python -m ml.train --regenerate  # builds the training set and the classifier
 uvicorn app.main:app --reload
 ```
 
-Then open <http://127.0.0.1:8000/> for the map UI, or
-<http://127.0.0.1:8000/docs> for the generated API reference.
+Open <http://127.0.0.1:8000/> for the map interface or
+<http://127.0.0.1:8000/docs> for the generated API reference. The application runs
+without a trained model, falling back to the rule engine and reporting this in
+`/api/health`. Tested on Python 3.12.
 
-The app runs without a trained model — it falls back to the rule engine and says so
-in `/api/health`. Tested on Python 3.12.
-
-### Tests
-
-```bash
-python -m pytest -q      # 261 tests
-```
-
-`tests/test_guidelines.py` is the one to read first: each test there pins a number
-to an outside authority (IS 15797, a CGWB design manual, the Karnataka byelaw,
-KSNDMC's published district normal) so that a change which drifts away from
-accepted practice fails a test instead of quietly shipping.
+Registered systems and tank readings are stored in a local SQLite file under
+`state/` (override with `RWH_STATE_DIR`). The forecast and the calibration archive
+are fetched from Open-Meteo; see [Privacy](#privacy).
 
 ---
 
-## How a recommendation is produced
+## Methodology
 
 ```
-inputs ─> harvest potential ─> structure decision ─> sizing ─> cost
-                                      │                          │
-                                      └──> water balance ────────┴──> saving & payback
+inputs -> harvest potential -> structure decision -> sizing -> cost
+                                      |                          |
+                                      +--> monthly balance ------+--> saving, payback
+                                      |
+                                      +--> daily stochastic simulation --> risk assessment
+                                                     |
+                      registered system <-- readings --> calibration --> restated guarantee
+                                |
+                                +-- live forecast --> advisor
 ```
 
-The core relation, as in the brief and IS 15797:
+`app/core/engine.py:recommend()` is the single entry point and is a pure function of
+a `SiteContext` and `HouseholdInputs`: no HTTP and no file I/O.
 
-```
-harvest (litres) = rainfall (mm) × area (m²) × runoff coefficient
-```
+### Structure decision
 
-`app/core/engine.py:recommend()` is the single entry point. It is a pure function of
-a `SiteContext` and a set of `HouseholdInputs` — no HTTP, no file IO — so the whole
-model is testable without a server.
+A deterministic rule engine (`recommender.py`) scores storage against recharge from
+roof area, infiltration rate, groundwater depth and category, demand coverage and
+existing borewell. A scikit-learn classifier learns the same decision from 16
+features. The `engine` parameter selects how they interact:
 
-### The rules and the classifier
-
-A deterministic rule engine (`app/core/recommender.py`) scores storage against
-recharge from roof area, infiltration rate, groundwater depth and category, demand
-coverage, and whether a borewell already exists. A scikit-learn classifier
-(`app/core/ml.py`, trained by `ml/train.py`) learns the same decision from 16
-features.
-
-`engine` selects how they interact:
-
-| mode | behaviour |
+| Mode | Behaviour |
 |---|---|
-| `auto` *(default)* | Rules decide. The classifier runs alongside and any disagreement is reported in the `ml` block rather than hidden. |
+| `auto` (default) | Rules decide; the classifier runs alongside and any disagreement is reported in the `ml` block. |
 | `rules` | Classifier not consulted. |
-| `ml` | Classifier's label is used — but only if the site can physically take the structures it implies; otherwise the rules' choice stands. |
+| `ml` | Classifier's label is used only if the site can physically take the implied structures; otherwise the rules stand. |
 
-Sizing, costing and the water balance are **always** deterministic. The model only
-ever picks the structure *type*, never a dimension or a price.
+Sizing, costing and the water balance are always deterministic. The model selects
+the structure *type* only, never a dimension or a price.
 
-### How the model is tuned
+### Risk simulation (`app/core/stochastic.py`)
 
-`ml/train.py` searches four families — decision tree, random forest, extra trees
-and histogram gradient boosting — over their hyperparameters by randomised
-cross-validation, then calibrates the winner. Three choices are worth knowing:
+Each simulated year is built in three steps:
 
-- **Selection is on macro F1, not accuracy.** The labels are badly imbalanced:
-  `storage_tank_and_recharge_pit` is over half the samples, while
-  `borewell_recharge` is about 2.5%. Accuracy is dominated by the majority class
-  and barely moves when a rare label is predicted badly. Macro F1 weights every
-  structure type equally.
-- **Probabilities are calibrated.** The API reports the model's probability to the
-  user as a confidence, so that number has to mean what it says — a random forest's
-  vote share does not. The winner is refitted on part of the training split,
-  isotonic calibration is fitted on a held-out slice, and the result is kept only
-  if it lowers expected calibration error on the untouched test set. If it does
-  not, the uncalibrated model ships and the metrics say so.
-- **The test split is scored once.** All search and selection happens inside
-  cross-validation on the training split, so the reported figures are not the ones
-  that were optimised.
+1. **Analog year.** One of the 124 years of the IMD Bengaluru record is drawn. Its
+   month-by-month rainfall, relative to the record mean for that month, scales the
+   hobli's own KSNDMC normals. Resampling real years preserves the real shape of a
+   bad year and the real year-to-year spread, and keeps the site climate unchanged
+   on average.
+2. **Wet and dry days.** Within each month a two-state Markov chain places wet days
+   in spells, with the count following the hobli's rainy-day normal.
+3. **Daily depths.** The monthly total is split across the wet days with
+   exponentially distributed weights, producing many modest days and a few heavy
+   ones.
 
-`ml/artifacts/metrics.json` records the chosen hyperparameters, every family's
-scores, the confusion matrix, the calibration before and after, and a learning
-curve showing whether more samples would still help.
+The tank is then balanced daily (first flush diverted per event, demand drawn daily,
+spill only when full) and vectorised across years, so 2,000 years run in roughly
+0.15 s. A warm-up year precedes each reported year, and results are reproducible
+for a given seed.
 
-The full search takes about 15 minutes (4 families × 24 configurations × 5 folds).
-`--fast` skips it and uses known-good fixed hyperparameters; `--n-iter` controls the
-search width.
+The generator is calibrated to monthly and rainy-day statistics because no daily
+gauge record is vendored with the project. It reproduces the hobli annual total
+within about 1% and the rainy-day count within the tolerance asserted in the tests;
+extreme-day depths are plausible but not fitted to a daily record.
 
-#### Current results
+### Calibration (`app/core/calibration.py`)
 
-Random forest won on cross-validated macro F1, with histogram gradient boosting a
-close second:
+A grid posterior over a single roof-delivery factor `k`:
+
+- prior `k ~ Normal(1, 0.25)`;
+- level errors `Normal(0, 0.05 × tank capacity)`;
+- a tank that read full cannot say how much more water arrived, and one that read
+  empty cannot say how much was missing, so such intervals count only when the
+  model predicts the wrong side;
+- intervals with no informative rain, or with more than 30% missing weather, are
+  skipped, not guessed.
+
+The result is the most probable `k`, a 90% credible interval, a confidence label,
+and the error before and after the fit. Rain between readings comes from the
+Open-Meteo reanalysis archive, a gridded product that is good for the pattern of
+wet and dry days and biased for individual storms; fitting a scale across many
+intervals mitigates, but does not remove, that bias.
+
+### Classifier tuning
+
+`ml/train.py` searches four model families by randomised cross-validation and
+calibrates the winner. Selection is on macro F1, because the labels are strongly
+imbalanced (`storage_tank_and_recharge_pit` is over half the samples,
+`borewell_recharge` about 2.5%). Probabilities are isotonic-calibrated so that the
+reported confidence is meaningful, and the test split is scored once.
 
 | Family | CV macro F1 | Holdout accuracy |
 |---|---|---|
@@ -143,150 +224,94 @@ close second:
 | DecisionTreeClassifier | 0.9440 | 0.9558 |
 | ExtraTreesClassifier | 0.9023 | 0.9217 |
 
-The shipped model scores **0.9596 accuracy, 0.9461 balanced accuracy, 0.9489 macro
-F1** on the untouched test split. Tuning lifted accuracy from 0.9337, and the rare
-`borewell_recharge` class from 0.86 to 0.89 F1 — which is the point of selecting on
-macro F1 rather than accuracy.
+The shipped model scores 0.9596 accuracy and 0.9489 macro F1 on the untouched test
+split. Calibration reduced expected calibration error from 0.0235 to 0.0028.
+`ml/artifacts/metrics.json` records every family's scores, the confusion matrix and
+a learning curve. A full search takes about 15 minutes; `--fast` uses fixed
+hyperparameters and `--n-iter` controls the search width.
 
-Isotonic calibration cut expected calibration error from **0.0235 to 0.0028** and log
-loss from 0.322 to 0.271, so the confidence the API reports is now worth reading as
-a probability rather than a ranking.
-
-The learning curve still gains +0.0058 at the last doubling, so more samples would
-help a little. It is left at 12,000 deliberately: since the labels come from the
-rule engine, more samples buy a closer imitation of the rules, not better advice.
-Raise it with `--samples` if you want the imitation tighter.
-
-**On the classifier's accuracy.** It scores ~96% against a held-out
-split, which sounds better than it is: the training labels come from the rule
-engine itself, with 3% label noise injected, so the model is largely learning to
-imitate the rules. Tuning makes it a better *imitator* — it does not make the
-underlying advice more correct. It is an honest demonstration of the ML layer the
-brief asked for, not independent evidence that the recommendations are right.
-Validation against real surveyed installations is the missing piece, and no such
-dataset was available. `metrics.json` carries this caveat in the file itself.
+**These accuracy figures should be read with care.** The training labels are
+produced by the rule engine itself, with 3% label noise injected, so the classifier
+is largely learning to imitate the rules. Tuning makes it a better imitator; it does
+not make the advice more correct. Validation against real installations is the
+missing piece, which is the motivation for the self-calibration capability above.
 
 ---
 
 ## Data
 
-| What | Source | Grade |
+| Item | Source | Grade |
 |---|---|---|
-| Hobli rainfall normals, and their split across the three seasons | **KSNDMC** telemetric rain gauges, via [OpenCity](https://data.opencity.in/dataset/karnataka-annual-rainfall-districts-taluks-and-hoblis) (public domain) | measured |
-| Month-by-month shape *within* each season | **IMD** published 1991–2020 Bengaluru monthly normals, via [OpenCity](https://data.opencity.in/dataset/bengaluru-rainfall) | measured (city-wide) |
-| Dry-year monthly pattern | **IMD** Bengaluru monthly records 1901–2025; the eight driest years since 1991 | measured |
-| Soil classification | **ISRIC SoilGrids 2.0** WRB class at each hobli centroid | measured, low confidence |
-| Soil infiltration rate | Texture-based typical rates, cross-checked against SoilGrids | reference estimate |
-| Depth to groundwater, CGWB category | CGWB / India-WRIS 2022 assessment | reference estimate |
-| Rainy-day counts | Scaled from the IMD City ratio (56 days / 961.6 mm) | derived |
-| BBMP zones and population density | OpenCity ward data, Census 2011 | reference estimate |
+| Hobli rainfall normals and seasonal split | KSNDMC telemetric gauges via [OpenCity](https://data.opencity.in/dataset/karnataka-annual-rainfall-districts-taluks-and-hoblis) | measured |
+| Month-by-month shape within each season | IMD 1991–2020 Bengaluru normals via [OpenCity](https://data.opencity.in/dataset/bengaluru-rainfall) | measured (city-wide) |
+| Dry-year pattern and analog years | IMD Bengaluru monthly records, 1901–2025 | measured |
+| Soil classification | ISRIC SoilGrids 2.0 WRB class at each hobli centroid | measured, low confidence |
+| Infiltration rate | Texture-based typical rates, cross-checked against SoilGrids | reference estimate |
+| Groundwater depth and category | CGWB / India-WRIS 2022 | reference estimate |
+| Rainy-day counts | Scaled from the IMD City ratio | derived |
+| Zones and population density | OpenCity ward data, Census 2011 | reference estimate |
 | Unit costs | Bengaluru market rates, 2025 base year | indicative |
-| Basemap and boundaries | OpenStreetMap | — |
+| Forecast and recent rain | [Open-Meteo](https://open-meteo.com/) | model / reanalysis |
+| Basemap | OpenStreetMap | n/a |
 
-Provenance travels with the data rather than living only in this table. Every
-`/api/location` and `/api/recommend` response carries `rainfall_data_grade` and
-`data_grade` separately, because they genuinely differ — the rainfall is measured
-while the soil and groundwater figures are not — plus plain-language `notes` saying
-so. The UI prints them on the assessment sheet.
+Provenance travels with the data. Every location and recommendation response
+carries `rainfall_data_grade` and `data_grade` separately, because rainfall is
+measured while soil and groundwater are not, and the interface prints both on the
+assessment sheet. All raw sources are vendored in `data/raw/`, so ingestion is
+reproducible offline.
 
 ### Refreshing the data
 
-Run in this order — each step feeds the next. Every script takes `--check` to
-report and validate without writing.
+Run in order; each script accepts `--check` to validate without writing.
 
 ```bash
-python scripts/ingest_city_monthly.py   # IMD monthly normals + dry-year pattern
-python scripts/ingest_ksndmc.py         # KSNDMC hobli normals -> rainfall tables
-python scripts/ingest_soilgrids.py      # ISRIC soil classification + cross-check
-python -m ml.train --regenerate         # retrain, since the features moved
+python scripts/ingest_city_monthly.py   # IMD monthly normals and dry-year pattern
+python scripts/ingest_ksndmc.py         # KSNDMC hobli normals
+python scripts/ingest_soilgrids.py      # ISRIC soil classification
+python -m ml.train --regenerate         # retrain; features have moved
 ```
 
-All raw sources are vendored in `data/raw/`, so ingestion is reproducible offline
-and every shipped number can be audited against the file it came from.
-`ingest_soilgrids.py --fetch` re-queries the ISRIC API.
+`--regenerate` matters: `ml.train` otherwise reuses a cached training set and the
+model would be fitted to the old site data.
 
-**`--regenerate` matters.** `ml.train` reuses a cached `ml/data/training_data.csv`
-if one exists. After changing anything under `data/`, retrain with `--regenerate`
-or the model will be fitted to the old site data.
+### Soil classification as a cross-check, not an input
 
-### What is genuinely measured, and what is not
-
-Each of the 22 hoblis carries its **own** KSNDMC annual normal and its **own**
-measured split across Karnataka's three rainfall seasons (pre-monsoon January–May,
-south-west June–September, north-east October–December). Those seasonal shares
-really do vary across the city: reliance on the south-west monsoon ranges from 53.0%
-in Hoskote to 58.8% in the Bengaluru East kasaba.
-
-The shape *inside* a season is one shared curve, taken from IMD's published
-1991–2020 Bengaluru monthly normals — the current WMO reference period. So a
-hobli's season totals are its own, but the split between, say, August and
-September is city-wide. KSNDMC publishes per-hobli monthly normals only in annual
-report PDFs that are not machine-readable; parsing those is the next fidelity step.
-
-### The dry-year outlook
-
-`dry_year_outlook` in every report answers a question the averages cannot: what
-does the system you are about to build do when the monsoon is weak? The tank is
-**not** resized — the normal-year design is held fixed and only the rainfall
-changes.
-
-The scenario is the mean monthly pattern of the eight driest years since 1991,
-drawn from 124 years of IMD records. It is a monthly pattern rather than a flat
-percentage because a dry year in Bengaluru is not an even shortfall: those years
-average 66% of normal overall, but **September collapses to 39%** while June holds
-at 102%. September is the wettest month of a normal year and the one a tank relies
-on to fill before the dry season, so a uniform 66% scaling would hide exactly the
-risk this exists to show.
-
-For context, across the full record annual totals run P10 = 678 mm, P50 = 950 mm,
-P90 = 1227 mm. The driest year since 1991 was 1994, at 587 mm.
-
-### Why soil classification does not set the infiltration rate
-
-`data/soil_wrb.csv` holds a real ISRIC SoilGrids classification for every hobli,
-and it is reported alongside the assumed infiltration rate — but it deliberately
-does not set it. Driving the rate from the classification was tried and made the
-model worse.
-
-Across all 22 hoblis SoilGrids returns only two modal classes (Luvisols for 15,
-Lixisols for 7) at 32–55% confidence. Both are argic, clay-enriched groups of
-similar permeability, so a probability-weighted rate collapses into a 12.3–18.6
-mm/hr band — a spread of 6 mm/hr where the texture estimates span 23. Since the
-rule engine screens recharge pits at 5 mm/hr, every hobli would clear the
-threshold and infiltration would stop discriminating anything at all; Varthur and
-Sarjapura, which are clay and currently get appropriately cautious sizing, would
-be treated as freely draining.
-
-So it is used as a **cross-check** instead. Where SoilGrids puts meaningful
-probability on Vertisols — shrink-swell clay, which is what actually kills a
-percolation pit — but the assumed rate says the ground drains freely, the hobli is
-flagged and the report raises a caveat. Six hoblis currently trip it: Bidarahalli,
-Begur, Attibele, Jigani, Devanahalli and Hoskote.
-
-Two hoblis — the Bengaluru East and Bengaluru South kasabas — have no gauge of their
-own and use their taluk's normal instead. They are graded `ksndmc_taluk_normal` so
-the coarser source is visible wherever the number appears.
-
-Hobli normals are the mean of the gauges inside them, since KSNDMC names gauges
-rather than hoblis (`Kengeri_1`…`Kengeri_4`) and its spellings drift from the
-project's (`Beguru`/`Begur`, `Varturu`/`Varthur`, `K R Pura`/`Krishnarajapuram`).
-`GAUGE_ALIASES` in the ingestion script maps these explicitly rather than
-fuzzy-matching.
+SoilGrids classes are reported alongside the assumed infiltration rate but do not
+set it. Across all 22 hoblis SoilGrids returns only two modal classes (Luvisols and
+Lixisols) at 32–55% confidence; driving the rate from them collapses the spread to
+12.3–18.6 mm/h, so every hobli would clear the 5 mm/h recharge-pit screen and
+infiltration would stop discriminating. Instead, where SoilGrids places meaningful
+probability on Vertisols (shrink-swell clay, which defeats a percolation pit) but
+the assumed rate says the ground drains freely, the hobli is flagged and the report
+carries a caveat. Six hoblis currently trip it.
 
 ---
 
-## API
+## API reference
+
+### Design
 
 | Route | Purpose |
 |---|---|
-| `GET /api/health` | Liveness; how many hoblis and zones loaded, whether a model is trained |
-| `GET /api/parameters` | Form defaults, allowed values and key constants, for the UI |
-| `GET /api/hoblis` | The covered hoblis with centroids, for the map |
-| `GET /api/zones` | BBMP zones with population density |
+| `GET /api/health` | Liveness, loaded data, model status |
+| `GET /api/parameters` | Form defaults, allowed values and key constants |
+| `GET /api/hoblis`, `GET /api/zones` | Coverage for the map |
 | `GET /api/location` | Site lookup for a pin: hobli, soil, groundwater, zone |
-| `GET /api/rainfall` | Monthly rainfall for a pin or a hobli |
-| `GET /api/model` | Classifier metrics, tuned hyperparameters and feature importances |
-| `POST /api/recommend` | The full recommendation report, including `dry_year_outlook` |
+| `GET /api/rainfall` | Monthly rainfall for a pin or hobli |
+| `GET /api/model` | Classifier metrics, hyperparameters and importances |
+| `POST /api/recommend` | Full report, including `dry_year_outlook` and `risk_assessment` |
+
+### Registered systems
+
+| Route | Purpose |
+|---|---|
+| `POST /api/systems` | Register a design (same body as `/api/recommend`, plus optional `label`) |
+| `GET /api/systems/{id}` | Stored system and latest calibration |
+| `DELETE /api/systems/{id}` | Remove a system and its readings |
+| `POST /api/systems/{id}/readings` | Record a tank level (`tank_level_litres` or `tank_level_pct`) |
+| `GET /api/systems/{id}/readings` | List readings |
+| `POST /api/systems/{id}/calibrate` | Fit the roof factor from readings; restate the guarantee |
+| `GET /api/systems/{id}/advisory` | Week-ahead actions; `days` (1–16) and optional `tank_level_litres` |
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/recommend \
@@ -296,113 +321,111 @@ curl -X POST http://127.0.0.1:8000/api/recommend \
        "has_borewell":true,"plot_area_m2":223}'
 ```
 
-Accepts either `lat`/`lon` or a `hobli` name.
+Either `lat`/`lon` or a `hobli` name is accepted. A weather-service outage returns
+`503` with a clear message rather than a guess.
+
+### Privacy
+
+- Only a latitude and longitude rounded to two decimals (about 1 km) and a date
+  range are sent to Open-Meteo. No household detail leaves the machine.
+- Registered systems store the pin rounded to three decimals (about 100 m), the
+  design, and tank readings. No name, address or contact detail is collected.
+- `state/` is git-ignored.
 
 ---
 
-## Layout
+## Project layout
 
 ```
 app/
-  main.py          FastAPI app, static hosting, error handlers
-  api.py           routes
-  schemas.py       request validation
-  config.py        paths; every constant comes from data/parameters.json
-  datasets.py      CSV loading, nearest-centroid location lookup, provenance
+  main.py            FastAPI app, static hosting, error handlers
+  api.py             routes
+  schemas.py         request validation
+  config.py          paths; every constant comes from data/parameters.json
+  datasets.py        data loading, nearest-centroid lookup, provenance
+  store.py           SQLite persistence for systems and readings
   core/
-    calculator.py  harvest potential, effective rainfall, monthly series
-    demand.py      household demand, potable vs non-potable split
-    recommender.py the rule engine: which structure, and why
-    sizing.py      tank volume, pit dimensions, borewell recharge sizing
-    balance.py     month-by-month supply vs demand simulation
-    costing.py     itemised cost build-up, savings and payback
-    ml.py          classifier loading and prediction
-    engine.py      orchestrates all of the above into one report
-ml/
-  generate_dataset.py  synthesises labelled training samples from the rules
-  train.py             model selection, metrics, exported tree rules
-  artifacts/           trained model + metrics.json (committed)
-data/
-  hoblis.csv           22 hoblis: centroid, rainfall, soil, groundwater
-  rainfall_monthly.csv 12 rows per hobli
-  soil_wrb.csv         ISRIC soil classification + infiltration cross-check
-  bbmp_zones.csv       8 BBMP zones
-  costs.csv            unit rates
-  parameters.json      design constants, monthly normals, dry-year pattern
-  raw/                 vendored KSNDMC, IMD and ISRIC source files
-scripts/
-  ingest_city_monthly.py  IMD monthly normals and the dry-year pattern
-  ingest_ksndmc.py        KSNDMC hobli rainfall normals
-  ingest_soilgrids.py     ISRIC soil classification
-  build_reference_data.py derive monthly from annual (fallback only)
-web/                   Leaflet map UI and printable assessment sheet
-tests/                  261 tests
+    calculator.py    harvest potential, effective rainfall, monthly series
+    demand.py        household demand, potable vs non-potable split
+    recommender.py   rule engine: which structure, and why
+    sizing.py        tank, pit and borewell sizing
+    balance.py       monthly supply-demand simulation
+    stochastic.py    daily weather generator and risk simulation
+    lifecycle.py     SystemSpec and the single-day tank step
+    calibration.py   Bayesian fit of roof delivery from readings
+    advisor.py       forecast-driven actions
+    forecast.py      Open-Meteo forecast and archive client
+    costing.py       itemised cost, savings and payback
+    ml.py            classifier loading and prediction
+    engine.py        orchestrates all of the above into one report
+ml/                  dataset generation, training, artifacts
+data/                hobli, zone, cost and parameter tables; raw sources in data/raw/
+scripts/             ingestion scripts
+web/                 Leaflet map interface and printable assessment sheet
+tests/               pytest suite
 ```
 
-No constant is hard-coded in `app/core`. Runoff coefficients, tariff slabs, byelaw
-thresholds, design storm intensity and storage design days all live in
-`data/parameters.json` so they can be reviewed and changed without touching code.
-`RWH_DATA_DIR` overrides the data directory.
+No constant is hard-coded in `app/core`: runoff coefficients, tariffs, byelaw
+thresholds, design storm and storage design days live in `data/parameters.json` and
+can be reviewed without touching code. `RWH_DATA_DIR` overrides the data directory.
 
 ---
 
-## Roadmap status
+## Testing
 
-All seven items from the brief are implemented.
+```bash
+python -m pytest -q      # 302 tests
+```
 
-- [x] Load and clean KSNDMC rainfall data by hobli
-- [x] Rainfall and harvest-potential calculator
-- [x] Map input and zone lookup
-- [x] Recommendation model (structure type and size)
-- [x] Cost estimate and demand-supply comparison
-- [x] Web UI and result report
-- [x] Validation against standard RWH design guidelines
+`tests/test_guidelines.py` pins numbers to outside authorities (IS 15797, a CGWB
+design manual, the Karnataka byelaw, KSNDMC's published district normal) so that
+drift from accepted practice fails a test. The newer suites check properties rather
+than snapshots:
+
+- `test_stochastic.py`: generated rain preserves the site climate; water is
+  conserved; a larger tank never supplies less; results are deterministic for a
+  seed; the daily model is less flattering than the monthly one.
+- `test_lifecycle.py`: the scalar single-day step matches the vectorised simulator
+  exactly; calibration recovers a known roof factor (0.6, 1.0 and 1.25) from
+  synthetic readings; dry intervals and full tanks carry no information; the
+  advisor's actions follow the forecast; the API is exercised end to end with the
+  weather injected, so no test touches the network.
 
 ---
 
 ## Limitations
 
-These are the ones that would change a decision, not a boilerplate list.
+These are the ones that would change a decision.
 
-- **Bengaluru only**, and only 22 hoblis across Bengaluru Urban plus four adjoining
-  Bengaluru Rural taluks.
-- **Location lookup is nearest-centroid, not point-in-polygon.** The bundled tables
-  carry centroids rather than boundaries, so a pin near a hobli border can match the
-  neighbour. Every response reports which hobli matched and how far the pin was from
-  its centroid, and warns past 6 km.
-- **The water balance runs monthly, not daily.** Treating a month's rain as
-  available all month flatters small tanks; a daily simulation would show more of a
-  wet month overflowing. Reported reliability is therefore optimistic.
+- **Bengaluru only**: 22 hoblis across Bengaluru Urban and four adjoining Bengaluru
+  Rural taluks.
+- **Nearest-centroid location lookup**, not point-in-polygon. A pin near a hobli
+  border can match the neighbour. Every response reports the matched hobli and the
+  distance, and warns past 6 km.
+- **The weather generator is not fitted to a daily record.** It matches monthly
+  totals and rainy-day counts. Heavy-day depths are plausible but unverified, so
+  cloudburst figures are indicative.
+- **Analog years are city-wide.** The IMD record is for Bengaluru City and is
+  applied to every hobli's own normals.
+- **Calibration uses gridded rain**, not a gauge at the roof, and assumes the
+  design demand. A household whose consumption differs from the model's will see
+  that absorbed into the fitted roof factor.
+- **Forecast advice is only as good as the forecast.**
 - **Soil infiltration and groundwater are hobli-level reference estimates.**
-  Infiltration varies enormously within a hobli and drives whether a recharge pit
-  is recommended at all. The ISRIC cross-check flags where it is most doubtful, but
-  a flag is not a measurement — only a percolation test is.
-- **Cloudbursts are not modelled.** The dry-year outlook now covers the weak-monsoon
-  case from the real record, but a month's rain falling in a day is not represented
-  anywhere, and that is what overwhelms a first-flush diverter and a pit together.
-- **The classifier imitates the rule engine**, as described above. Its accuracy is
-  not evidence the advice is right.
-- **Costs are indicative** 2025 Bengaluru rates and move with material prices and
-  site access.
+  Infiltration varies enormously within a hobli and decides whether a recharge pit
+  is recommended at all; only a percolation test is a measurement.
+- **The classifier imitates the rule engine** (see above); its accuracy is not
+  evidence that the advice is correct.
+- **Costs are indicative** 2025 Bengaluru rates.
 - **Taluk labels are the project's own.** KSNDMC now places Yelahanka, Jala and
   Hesaraghatta in a separate Yelahanka taluk; `data/hoblis.csv` still lists them
-  under Bengaluru North. Gauge mapping is unaffected — only the printed label.
+  under Bengaluru North. Gauge mapping is unaffected.
 
 ---
 
-## Sustainability goals
+## Sustainability goals and related work
 
 Supports SDG 6 (Clean Water and Sanitation), SDG 11 (Sustainable Cities and
-Communities) and SDG 13 (Climate Action).
-
-## Related work
-
-Builds on GIS and multi-criteria (AHP) studies of RWH site suitability, ML-based RWH
-potential mapping, rooftop potential studies, and Bengaluru groundwater research
-(Sekhar et al., *Sustainability*, 2018).
-
-## Licence and attribution
-
-Project code is coursework. KSNDMC rainfall data via OpenCity is public domain;
-OpenStreetMap basemap tiles and boundaries are © OpenStreetMap contributors (ODbL).
-Check each source's licence and current availability before reuse.
+Communities) and SDG 13 (Climate Action). Builds on GIS and multi-criteria (AHP)
+studies of rainwater-harvesting site suitability and ML-based recommendation
+systems, as cited in the original brief.

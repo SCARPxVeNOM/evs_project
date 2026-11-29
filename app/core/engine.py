@@ -22,6 +22,8 @@ from app.core.balance import simulate_balance
 from app.core.calculator import compute_harvest_potential, dry_year_monthly_ratio
 from app.core.demand import compute_demand
 from app.core.costing import estimate_cost, estimate_savings
+from app.core.lifecycle import SystemSpec
+from app.core.stochastic import simulate_risk
 from app.core.recommender import (
     ALL_LABELS,
     LABEL_TITLES,
@@ -326,6 +328,7 @@ def _summary_sentences(
     balance,
     savings,
     dry_year: dict[str, Any] | None = None,
+    risk: dict[str, Any] | None = None,
 ) -> list[str]:
     if decision.label == NOT_RECOMMENDED:
         return [
@@ -368,6 +371,8 @@ def _summary_sentences(
             f"{dry_year['reliability_pct_normal_year']:.0f}%, with "
             f"{dry_year['months_fully_met']} of 12 months met in full."
         )
+    if risk is not None and balance.tank_capacity_litres > 0 and balance.annual_demand_litres > 0:
+        lines.append(risk["guarantee"]["statement"])
     if balance.annual_recharge_litres > 0:
         lines.append(
             f"About {balance.annual_recharge_litres / 1000:,.0f} kL a year goes back into the "
@@ -584,6 +589,28 @@ def recommend(site: SiteContext, inputs: HouseholdInputs) -> dict[str, Any]:
     byelaw = _byelaw_check(inputs, decision, storage, pit, borewell)
     dry_year = _dry_year_outlook(site, inputs, decision, tank_litres, balance)
 
+    pit_capacity = (
+        pit.effective_storage_litres + pit.infiltration_during_storm_litres
+        if pit is not None and pit.feasible
+        else None
+    )
+    spec = SystemSpec(
+        roof_area_m2=inputs.roof_area_m2,
+        roof_runoff_coeff=harvest.roof_runoff_coeff,
+        open_area_m2=inputs.open_area_m2,
+        open_runoff_coeff=harvest.open_runoff_coeff,
+        tank_capacity_litres=tank_litres,
+        demand_litres_by_month=tuple(m.non_potable_litres for m in demand.monthly),
+        recharge_enabled=decision.includes_recharge,
+        pit_daily_capacity_litres=pit_capacity,
+    )
+
+    risk = simulate_risk(
+        site=site,
+        spec=spec,
+        monthly_reliability=balance.reliability_fraction,
+    )
+
     return {
         "meta": {
             "app_version": __version__,
@@ -605,11 +632,13 @@ def recommend(site: SiteContext, inputs: HouseholdInputs) -> dict[str, Any]:
         },
         "water_balance": balance.as_dict(),
         "dry_year_outlook": dry_year,
+        "risk_assessment": risk,
+        "system_spec": spec.as_dict(),
         "cost": cost.as_dict(),
         "savings": savings.as_dict() if savings else None,
         "byelaw_check": byelaw.as_dict(),
         "summary": _summary_sentences(
-            site, decision, harvest, demand, balance, savings, dry_year
+            site, decision, harvest, demand, balance, savings, dry_year, risk
         ),
         "maintenance": _maintenance_notes(decision),
         "caveats": _caveats(site, decision),

@@ -586,3 +586,12 @@ table.data tr.sub td { color: var(--ink-soft); }
   table.data { font-size: 9pt; }
   a { color: #000; text-decoration: none; }
 }
+
+/* risk meters and the tracking panel */
+
+.meter { height: 8px; background: var(--rule); min-width: 120px; }
+.meter i { display: block; height: 100%; background: var(--monsoon); }
+
+.track-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 12px; }
+.track-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+#tk-out { margin-top: 6px; }

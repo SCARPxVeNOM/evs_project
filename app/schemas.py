@@ -12,6 +12,7 @@ no code change is needed here.
 
 from __future__ import annotations
 
+from datetime import date as date_type
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -149,3 +150,26 @@ class RecommendRequest(BaseModel):
             new_building=self.new_building,
             engine=self.engine,
         )
+
+
+class SystemCreateRequest(RecommendRequest):
+    """Register a designed system so it can be advised and calibrated."""
+
+    label: str | None = Field(None, max_length=60, description="Optional nickname, e.g. 'Home'")
+
+
+class ReadingRequest(BaseModel):
+    """One tank-level observation. Give litres or percent full."""
+
+    date: date_type = Field(..., description="Day the level was read")
+    tank_level_litres: float | None = Field(None, ge=0, le=10_000_000)
+    tank_level_pct: float | None = Field(None, ge=0, le=100)
+    note: str | None = Field(None, max_length=120)
+
+    @model_validator(mode="after")
+    def _one_level(self) -> "ReadingRequest":
+        if (self.tank_level_litres is None) == (self.tank_level_pct is None):
+            raise ValueError("give exactly one of tank_level_litres or tank_level_pct")
+        if self.date > date_type.today():
+            raise ValueError("a reading cannot be dated in the future")
+        return self
