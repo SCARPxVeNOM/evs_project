@@ -49,8 +49,8 @@ across all hoblis, and written to ``data/parameters.json`` under ``daily_generat
 together with the targets, what was achieved, and the caveats.
 
 Extremes: reanalysis smooths heavy storms, so the archive's wettest days are lower
-than Bengaluru's gauge record. The fitted storm heaviness is therefore a lower bound
-on cloudburst risk, and the parameters file says so.
+than Bengaluru's gauge record. It is therefore not used to set storm depth at all (the
+depth shape is fixed at 1.0), and the parameters file records the gap.
 """
 
 from __future__ import annotations
@@ -346,9 +346,10 @@ def main() -> None:
         "_note": (
             "Daily weather generator settings, fitted by scripts/ingest_daily_rain.py to "
             "scale-free statistics of 30 years (1991-2020) of daily reanalysis rainfall at the 22 "
-            "hobli centroids: spell clustering and wet-spell length. Totals and rainy-day counts are NOT taken from "
-            "the reanalysis - they stay the measured KSNDMC and IMD gauge values. Reanalysis smooths "
-            "heavy storms, so storm heaviness here is a lower bound on cloudburst risk."
+            "hobli centroids: spell clustering and wet-spell length. Totals and rainy-day counts are "
+            "NOT taken from the reanalysis - they stay the measured KSNDMC and IMD gauge values. "
+            "Reanalysis smooths heavy storms, so it is not used to set storm depth (the depth shape "
+            "is fixed at 1.0)."
         ),
         "source": "Open-Meteo historical archive (ERA5 reanalysis), 1991-2020",
         "hoblis_fitted": len(hoblis),
