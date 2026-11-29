@@ -16,10 +16,29 @@ Technology & Management. The original brief is `READMEgovind.pdf`.
 
 ---
 
+## At a glance: what makes it different
+
+| | A typical calculator or installer quote | This system |
+|---|---|---|
+| Answer | One annual figure, `rain × area × runoff` | A distribution: *"in 9 years out of 10, at least 39% of demand"* |
+| When it is used | Once, before building | Before **and after**: weekly advice and ongoing checks |
+| Validation | None | Learns from the household's own tank readings and restates its promise |
+| Weather | Annual average, or a flat percentage for a dry year | 124 real analog years, spells fitted to 30 years of daily data, cloudburst exposure |
+| Uncertainty | Hidden | Reported, with confidence labels and the model's known gaps disclosed |
+| Reading it | Tables and jargon | A plain-language summary first; every table one tab away |
+| Data | Opaque | Provenance graded per number; raw sources vendored; tests pinned to IS 15797, CGWB and the Karnataka byelaw |
+| Privacy | Often an account and a quote request | No account; a pin rounded to about 100 m; nothing saved unless you choose to track |
+
+These are differences from the typical single-figure calculator, not a claim that no
+other system does any one of them. The combination is what is distinctive, and the
+sections below say what each part does and does not establish.
+
+---
+
 ## Contents
 
 1. [Capabilities](#capabilities)
-2. [What distinguishes this system](#what-distinguishes-this-system)
+2. [What distinguishes this system](#what-distinguishes-this-system) (the novelty in detail)
 3. [Quick start](#quick-start)
 4. [Methodology](#methodology)
 5. [Data](#data)
@@ -51,7 +70,8 @@ Technology & Management. The original brief is `READMEgovind.pdf`.
 
 Rainwater calculators and installer quotations generally stop at an annual
 estimate, `rainfall × area × runoff coefficient`, produced once, before anything is
-built. Three capabilities here address what that approach leaves out.
+built. Seven things here address what that approach leaves out; the first three are
+new capabilities, the rest are how the system earns trust.
 
 ### 1. A risk-based performance guarantee
 
@@ -109,6 +129,65 @@ The fit is Bayesian and deliberately small: one parameter, a prior centred on th
 design value, a stated reading error, and censoring for tanks that read full or
 empty. With few readings the answer stays near the design value and the confidence
 is reported as low.
+
+### 4. A weather model grounded in evidence, with its gaps disclosed
+
+The tank is simulated on synthetic years built from real ones: 124 years of the IMD
+Bengaluru record are resampled so that the shape of a bad year (a collapsed
+September, a wet December) survives. Within each month, wet and dry days follow a
+Markov chain whose persistence is **fitted to 30 years of daily rainfall at all 22
+hobli centroids**, while rain totals and rainy-day counts stay the measured gauge
+values. The fit reproduces the archive's wet-day clustering (lag-1 autocorrelation
+0.408 against 0.400) and is recomputed from scratch in the test suite.
+
+What makes this unusual is that the gaps are published rather than buried: the
+generator's dry spells are about 20 days shorter than the reanalysis's, so unmet-days
+figures may be optimistic, and the risk report says so. See
+[How the generator is fitted](#how-the-generator-is-fitted).
+
+### 5. Honest about what it does not know
+
+Uncertainty is part of the output, not a footnote:
+
+- every location and recommendation response grades its data separately
+  (`rainfall_data_grade`, `data_grade`), because rainfall is measured while soil and
+  groundwater are estimates, and the interface prints both;
+- SoilGrids is used as a **cross-check** that flags six hoblis where shrink-swell
+  clay may defeat a recharge pit, rather than as an input that would make the
+  model look more precise than it is;
+- the classifier's 96% accuracy is stated alongside the fact that its labels come
+  from the rule engine, so it is largely an imitator;
+- the monthly model's optimism is measured (about 11 percentage points for the
+  worked example) and shown, not hidden;
+- calibration reports a 90% credible interval and a confidence label, and stays near
+  the design value when it has too little data.
+
+### 6. Built to be read by someone who is not an expert
+
+The results open on a **Summary** with no tables: the answer in three plain
+sentences, four numbers, what to build, and a short "good to know" list. Areas are
+entered in square feet by default, the form asks for four things before offering
+optional details, mistakes are explained next to the field, and an example house
+fills the form in one click. Every table, chart and cross-check is one tab away in
+**Full details**, and the technical decision breakdown is folded by default. The
+layout works on a phone.
+
+### 7. Reproducible and auditable
+
+All raw sources (KSNDMC, IMD, ISRIC, and the daily reanalysis) are vendored in
+`data/raw/`, so every shipped number can be traced to a file and every fit re-run
+offline; re-running the daily-rain fit reproduces the committed parameters exactly.
+No design constant is hard-coded: each lives in `data/parameters.json`. Simulation
+results are deterministic for a seed. 310 tests include numbers pinned to IS 15797, a
+CGWB design manual and the Karnataka byelaw, plus property tests (water is conserved,
+a bigger tank never supplies less, calibration recovers a known roof factor).
+
+### 8. Privacy by design
+
+No account, no name, no address. The forecast and archive lookups send only a pin
+rounded to about 1 km. A tracked system stores the pin rounded to about 100 m, the
+design and tank readings in a local file that is git-ignored, and can be deleted
+from the interface at any time.
 
 ---
 
