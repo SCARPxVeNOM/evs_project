@@ -35,7 +35,7 @@
     });
 
   const kl = (litres) => num(litres / 1000, litres < 10000 ? 1 : 0);
-  const rupees = (v) => "₹" + num(Math.round(v));
+  const rupees = (v) => (v < 0 ? "−₹" + num(Math.round(-v)) : "₹" + num(Math.round(v)));
   const pct = (fraction) => num(fraction * 100, 0) + "%";
 
   const words = (s) =>
@@ -484,9 +484,11 @@
       ),
       tile(
         "Demand met",
-        num(balance.reliability_pct, 0) + " <small>%</small>",
-        balance.months_fully_met + " of 12 months met in full",
-        balance.reliability_pct >= 50 ? "good" : null
+        num(d.risk_assessment && balance.tank_capacity_litres ? d.risk_assessment.reliability_pct.mean : balance.reliability_pct, 0) + " <small>%</small>",
+        d.risk_assessment && balance.tank_capacity_litres
+          ? "typical year, simulated day by day"
+          : balance.months_fully_met + " of 12 months met in full",
+        (d.risk_assessment && balance.tank_capacity_litres ? d.risk_assessment.reliability_pct.mean : balance.reliability_pct) >= 50 ? "good" : null
       ),
       tile(
         "Capital cost",
@@ -797,7 +799,7 @@
     if (!d.water_balance.tank_capacity_litres) return "";
     return (
       '<section class="block no-print" id="tracker">' +
-      sectionTitle("06", "Keep it working", "after you build") +
+      sectionTitle("", "Keep it working", "after you build") +
       '<div class="track-intro"><p><strong>Once it is built, this keeps looking after it.</strong> ' +
       "Tell us how full the tank is now and then, and we will warn you before heavy rain, tell you " +
       "when the tank is running low, and check whether your roof delivers what the design expects.</p>" +
@@ -1016,7 +1018,7 @@
       '<section class="block bottomline"><span class="label">In short</span>' +
       "<h3>" + esc(rec.title) + "</h3>" +
       parts.map((x) => "<p>" + x + "</p>").join("") +
-      '<p class="fineprint">This is a planning estimate. Scroll down for how it was worked out.</p></section>'
+      '<p class="fineprint">This is a planning estimate. Open Full details to see how it was worked out.</p></section>'
     );
   }
 
@@ -1026,7 +1028,6 @@
     "Supply against demand": "Supply",
     "If the monsoon is weak": "Dry year",
     "How often it falls short": "Reliability",
-    "Keep it working": "Keep tracking",
     "Cost and saving": "Cost",
     "Byelaw check": "Byelaw",
     "Upkeep and limits": "Upkeep",
@@ -1041,6 +1042,12 @@
     const sections = [...document.querySelectorAll("#report section.block")].filter(
       (sec) => !sec.closest(".fold") && sec.querySelector(".section-title h3") && NAV_LABELS[sec.querySelector(".section-title h3").textContent]
     );
+    let number = 0;
+    document
+      .querySelectorAll('#report [data-panel="details"] .section-title .idx')
+      .forEach((el) => {
+        if (el.textContent.trim()) el.textContent = String(++number).padStart(2, "0");
+      });
     nav.innerHTML = sections
       .map((sec, i) => {
         sec.id = "sec-" + i;
@@ -1259,9 +1266,139 @@
     return "Rainfall is a reference estimate, not a gauge reading.";
   }
 
+  /* --------------------------------------------------- the short version */
+
+  /** Everything a household needs to decide, without a table in sight. */
+  function renderSummary(d) {
+    const bal = d.water_balance;
+    const sz = d.sizing;
+    const sav = d.savings;
+    const risk = d.risk_assessment;
+    const dy = d.dry_year_outlook;
+    const bye = d.byelaw_check;
+    const rec = d.recommendation;
+
+    if (rec.label === "not_recommended") {
+      return (
+        renderBottomLine(d) +
+        '<p class="fineprint">If the roof is larger than you entered, or you also have open ground to ' +
+        "recharge, change the details on the left and try again.</p>"
+      );
+    }
+
+    const tiles = [];
+    if (bal.tank_capacity_litres) {
+      tiles.push(tile("Rainwater you'll use", kl(bal.annual_supplied_litres) + " <small>kL/yr</small>", "instead of mains or tanker water"));
+    }
+    if (bal.annual_recharge_litres > 0) {
+      tiles.push(tile("Back into the ground", kl(bal.annual_recharge_litres) + " <small>kL/yr</small>", "recharging the aquifer"));
+    }
+    if (d.cost.total_capital_cost_inr) {
+      tiles.push(tile("Cost to build", rupees(d.cost.total_capital_cost_inr), rupees(d.cost.indicative_range_inr[0]) + " to " + rupees(d.cost.indicative_range_inr[1])));
+    }
+    if (sav) {
+      tiles.push(
+        tile(
+          sav.annual_net_saving_inr >= 0 ? "Saving each year" : "Yearly balance",
+          rupees(sav.annual_net_saving_inr),
+          sav.pays_back_within_life
+            ? "pays back in " + num(sav.payback_years, 0) + " years"
+            : sav.annual_net_saving_inr >= 0
+            ? "after upkeep"
+            : "upkeep costs more than the water saved",
+          sav.annual_net_saving_inr > 0 ? "good" : "warn"
+        )
+      );
+    }
+
+    const build = [];
+    if (sz.storage) {
+      const st = sz.storage;
+      build.push(
+        "<li><strong>A " + num(st.recommended_litres) + " litre tank</strong>" +
+          (st.additional_litres ? "" : " (your existing sump is enough)") +
+          '<span>Stores roof water for toilets, washing and the garden through dry spells.</span></li>'
+      );
+    }
+    if (sz.recharge_pit) {
+      const p = sz.recharge_pit;
+      build.push(
+        "<li><strong>" + p.pits + " recharge pit" + (p.pits > 1 ? "s" : "") + ", each " + p.diameter_m +
+          " m wide and " + p.depth_m + " m deep</strong>" +
+          "<span>Filled with stones and sand; takes the overflow and soaks it into the ground.</span></li>"
+      );
+    }
+    if (sz.borewell_recharge) {
+      const b = sz.borewell_recharge;
+      build.push(
+        "<li><strong>" + b.units + " borewell recharge unit" + (b.units > 1 ? "s" : "") + "</strong>" +
+          "<span>Sends filtered roof water down your borewell to refill the aquifer.</span></li>"
+      );
+    }
+
+    const notes = [];
+    if (risk && bal.tank_capacity_litres) {
+      notes.push(
+        "<li><strong>How dependable is it?</strong> " + esc(risk.guarantee.statement) + "</li>"
+      );
+    }
+    if (dy && bal.tank_capacity_litres) {
+      notes.push(
+        "<li><strong>In a weak monsoon</strong> (about " + num(dy.annual_fraction_of_normal * 100, 0) +
+          "% of normal rain), the share of water it supplies falls by roughly " +
+          num(dy.reliability_drop_pct_points, 0) + " percentage points.</li>"
+      );
+    }
+    if (bye && bye.applicable !== null) {
+      notes.push(
+        "<li><strong>Byelaw:</strong> " +
+          (!bye.applicable
+            ? "harvesting is voluntary on a plot this size, but still worthwhile."
+            : bye.compliant
+            ? "required on your plot, and this design meets it."
+            : "required on your plot, and this design falls short. See the full details.") +
+          "</li>"
+      );
+    }
+    if (d.maintenance && d.maintenance.length) {
+      notes.push("<li><strong>Upkeep:</strong> " + esc(d.maintenance[0]) + "</li>");
+    }
+
+    return (
+      renderBottomLine(d) +
+      (tiles.length ? '<div class="tiles tiles-summary">' + tiles.join("") + "</div>" : "") +
+      (build.length
+        ? '<section class="block"><h3 class="plain-h">What to build</h3><ul class="build">' + build.join("") + "</ul></section>"
+        : "") +
+      (notes.length
+        ? '<section class="block"><h3 class="plain-h">Good to know</h3><ul class="know">' + notes.join("") + "</ul></section>"
+        : "") +
+      '<div class="cta no-print">' +
+      '<button type="button" class="ghost" data-goto="details">See how this was worked out</button>' +
+      (bal.tank_capacity_litres
+        ? '<button type="button" data-goto="track">Keep it working after you build</button>'
+        : "") +
+      "</div>"
+    );
+  }
+
+  function showTab(name) {
+    document.querySelectorAll("#report .tab").forEach((t) => {
+      const on = t.dataset.tab === name;
+      t.classList.toggle("on", on);
+      t.setAttribute("aria-selected", String(on));
+    });
+    document.querySelectorAll("#report .panel").forEach((p) => {
+      p.hidden = p.dataset.panel !== name;
+    });
+    const tabs = document.querySelector("#report .tabs");
+    if (tabs) tabs.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   function renderReport(d) {
     state.lastReport = d;
     const site = d.site;
+    const hasTank = !!d.water_balance.tank_capacity_litres;
     const now = new Date().toLocaleDateString("en-IN", {
       day: "numeric",
       month: "long",
@@ -1270,28 +1407,33 @@
 
     const head =
       '<div class="report-head">' +
-      "<div><span class='label'>Assessment sheet</span>" +
+      "<div><span class='label'>Your assessment</span>" +
       "<h2>" + esc(site.hobli) + "</h2>" +
       '<span class="where">' + esc(site.taluk) + " taluk · " + esc(site.district) +
       (site.bbmp_zone ? " · BBMP " + esc(site.bbmp_zone) + " zone" : "") +
       " · " + esc(now) + "</span></div>" +
       '<div class="spacer no-print">' +
       '<button type="button" class="ghost mobile-only" id="edit-btn">Edit my inputs</button> ' +
-      '<button type="button" class="ghost" id="print-btn">Print this sheet</button></div>' +
-      "</div>" +
-      '<nav class="jump no-print" id="jump" aria-label="Sections"></nav>';
+      '<button type="button" class="ghost" id="print-btn">Print</button></div>' +
+      "</div>";
 
-    $("empty-state").hidden = true;
-    $("report").innerHTML =
-      head +
-      renderBottomLine(d) +
+    const tabs =
+      '<div class="tabs no-print" role="tablist" aria-label="Report views">' +
+      '<button type="button" class="tab on" role="tab" aria-selected="true" data-tab="summary">Summary</button>' +
+      '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="details">Full details</button>' +
+      (hasTank
+        ? '<button type="button" class="tab" role="tab" aria-selected="false" data-tab="track">Keep it working</button>'
+        : "") +
+      "</div>";
+
+    const details =
+      '<nav class="jump no-print" id="jump" aria-label="Sections"></nav>' +
       renderHeadline(d) +
       renderWhy(d) +
       renderSpecs(d) +
       renderBalance(d) +
       renderDryYear(d) +
       renderRisk(d) +
-      renderTracker(d) +
       renderCost(d) +
       renderByelaw(d) +
       '<details class="fold"><summary>Technical detail: how the structure was chosen</summary>' +
@@ -1304,6 +1446,20 @@
       "reference estimates, not site measurements. Boundaries and basemap from OpenStreetMap. " +
       "Generated by the recommendation engine v" + esc(d.meta.app_version) + ".</div>";
 
+    $("empty-state").hidden = true;
+    $("report").innerHTML =
+      head +
+      tabs +
+      '<div class="panel" data-panel="summary">' + renderSummary(d) + "</div>" +
+      '<div class="panel" data-panel="details" hidden>' + details + "</div>" +
+      (hasTank ? '<div class="panel" data-panel="track" hidden>' + renderTracker(d) + "</div>" : "");
+
+    document.querySelectorAll("#report .tab").forEach((t) =>
+      t.addEventListener("click", () => showTab(t.dataset.tab))
+    );
+    document.querySelectorAll("#report [data-goto]").forEach((b) =>
+      b.addEventListener("click", () => showTab(b.dataset.goto))
+    );
     buildJumpNav();
     wireTracker();
     const editBtn = $("edit-btn");

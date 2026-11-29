@@ -256,5 +256,61 @@
       "p75": 1091.2,
       "p90": 1226.8
     }
+  },
+  "daily_generator": {
+    "_note": "Daily weather generator settings, fitted by scripts/ingest_daily_rain.py to scale-free statistics of 30 years (1991-2020) of daily reanalysis rainfall at the 22 hobli centroids: spell clustering and wet-spell length. Totals and rainy-day counts are NOT taken from the reanalysis - they stay the measured KSNDMC and IMD gauge values. Reanalysis smooths heavy storms, so it is not used to set storm depth (the depth shape is fixed at 1.0).",
+    "source": "Open-Meteo historical archive (ERA5 reanalysis), 1991-2020",
+    "hoblis_fitted": 22,
+    "wet_persistence": 0.5,
+    "depth_shape": 1.0,
+    "wet_day_inflation": 1.324,
+    "fit_score": 0.025,
+    "targets": {
+      "wet_days_per_year": 48.835,
+      "lag1_autocorrelation": 0.4,
+      "mean_wet_spell_days": 1.926,
+      "longest_dry_spell_p50": 96.432,
+      "longest_dry_spell_p90": 122.236,
+      "max_day_share_p50": 0.044,
+      "max_day_share_p90": 0.077,
+      "wet_depth_cv": 0.594
+    },
+    "achieved": {
+      "wet_days_per_year": 49.422,
+      "lag1_autocorrelation": 0.408,
+      "mean_wet_spell_days": 1.954,
+      "longest_dry_spell_p50": 74.114,
+      "longest_dry_spell_p90": 110.073,
+      "max_day_share_p50": 0.09,
+      "max_day_share_p90": 0.145,
+      "wet_depth_cv": 0.959
+    },
+    "tolerances": {
+      "lag1_autocorrelation": 0.05,
+      "mean_wet_spell_days": 0.5
+    },
+    "diagnostics_not_fitted": {
+      "wet_depth_cv": {
+        "generator": 0.959,
+        "archive": 0.594
+      },
+      "longest_dry_spell_p50": {
+        "generator": 74.114,
+        "archive": 96.432
+      },
+      "longest_dry_spell_p90": {
+        "generator": 110.073,
+        "archive": 122.236
+      },
+      "max_day_share_p50": {
+        "generator": 0.09,
+        "archive": 0.044
+      },
+      "max_day_share_p90": {
+        "generator": 0.145,
+        "archive": 0.077
+      }
+    },
+    "diagnostics_note": "The generator's longest dry spell is shorter than the reanalysis's, so unmet-days figures in the risk assessment may be somewhat optimistic. Its wettest-day share and wet-day depth spread are higher than the reanalysis's, which is expected because reanalysis smooths storms; the depth shape is fixed at 1.0 for that reason."
   }
 }

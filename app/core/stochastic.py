@@ -15,7 +15,9 @@ This module produces it. Each simulated year is built in three steps.
    normals, so the site's climate is preserved on average.
 2. **Rain days.** Within each month, wet and dry days follow a two-state Markov
    chain, so rain arrives in spells rather than evenly. The number of wet days
-   follows the hobli's rainy-day normal, scaled with the analog month.
+   follows the hobli's rainy-day normal, scaled with the analog month. The spell
+   persistence is fitted to 30 years of daily reanalysis rainfall at the 22 hobli
+   centroids (``scripts/ingest_daily_rain.py``).
 3. **Daily depths.** The month's total is split across its wet days with gamma
    weights (shape < 1). That gives many modest days and a few very heavy ones,
    which is what produces cloudbursts and what a monthly model cannot see.
@@ -24,9 +26,12 @@ The tank is then simulated day by day (first flush diverted per event, demand dr
 daily, spill only when the tank is full), across thousands of independent years,
 vectorised over years so that 2,000 years take well under a second.
 
-What this is not: it is a weather *generator*, not a forecast, and it is calibrated
-to monthly and rainy-day statistics, not to a daily gauge record, because no daily
-record is vendored with this project. The monthly-versus-daily bias it reports is
+What this is not: it is a weather *generator*, not a forecast. Its totals and
+rainy-day counts are the measured gauge values; its spell structure is fitted to daily
+reanalysis (not a gauge record). Two things it does *not* match, and which the
+parameters file records openly: its longest dry spell is shorter than the reanalysis's
+(so unmet-days figures may be somewhat optimistic), and its storms are heavier than the
+reanalysis's, which is expected because reanalysis smooths them. The monthly-versus-daily bias it reports is
 therefore the model's own estimate of how much the monthly balance flatters a small
 tank, not a measurement.
 """
@@ -53,17 +58,26 @@ MONTH_COLUMNS = ("Jan", "Feb", "Mar", "Apr", "May", "June", "July", "Aug", "Sept
 DEFAULT_SEED = 42
 DEFAULT_YEARS = 2000
 
-#: Spell persistence of the wet/dry chain. 0 is independent days; higher values
-#: cluster rain into spells. 0.35 gives Bengaluru-like monsoon spells without
-#: pinning whole months wet.
-WET_PERSISTENCE = 0.35
-#: Gamma shape for daily depths. 1.0 is exponential: many modest days, a few heavy.
-#: Lower values were tried and produced a median annual-maximum day near 90 mm,
-#: which is heavier than Bengaluru's record supports.
-DEPTH_SHAPE = 1.0
+def _fitted(key: str, default: float) -> float:
+    """A generator setting from ``data/parameters.json`` (fitted by
+    ``scripts/ingest_daily_rain.py``), or the documented default if absent."""
+    try:
+        return float(param("daily_generator", key))
+    except KeyError:
+        return default
+
+
+#: Spell persistence of the wet/dry chain: the lag-1 autocorrelation of wet days.
+#: Fitted so the generator reproduces the clustering of wet days in 30 years of daily
+#: reanalysis rainfall. 0 is independent days.
+WET_PERSISTENCE = _fitted("wet_persistence", 0.35)
+#: Gamma shape for daily depths. Fixed at 1.0 (exponential: many modest days, a few
+#: heavy), not fitted, because reanalysis cannot identify it - see the ingest script.
+DEPTH_SHAPE = _fitted("depth_shape", 1.0)
 #: The rainy-day normal counts days of 2.5 mm or more. The generator's wet days
-#: include lighter ones, so it needs more of them for the 2.5 mm count to match.
-WET_DAY_INFLATION = 1.3
+#: include lighter ones, so it needs more of them for the 2.5 mm count to match the
+#: gauge count. Fitted per the ingest script.
+WET_DAY_INFLATION = _fitted("wet_day_inflation", 1.3)
 #: Cap on an analog month's ratio, so that a month with a tiny normal (January,
 #: 1.7 mm) cannot turn one stray shower into an absurd multiple.
 MAX_MONTH_RATIO = 5.0
@@ -326,9 +340,10 @@ def simulate_risk(
     return {
         "method": (
             "Stochastic daily simulation: analog years resampled from the IMD 1901-2025 "
-            "record, Markov wet/dry spells, gamma-distributed daily depths, tank balanced "
-            "daily. A weather generator calibrated to monthly and rainy-day statistics, "
-            "not a forecast."
+            "record, Markov wet/dry spells fitted to 30 years of daily reanalysis rainfall, "
+            "gamma-distributed daily depths, tank balanced daily. A weather generator, not a "
+            "forecast; unmet-days figures may be somewhat optimistic because its dry spells "
+            "are shorter than the reanalysis's."
         ),
         "seed": seed,
         "simulated_years": n_years,

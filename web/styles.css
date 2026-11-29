@@ -768,3 +768,54 @@ button.chip:hover { background: var(--monsoon-wash); border-color: var(--monsoon
 @media print { .jump, .quick, .sticky-actions { display: none !important; } }
 
 .sheet { scroll-margin-top: var(--head); }
+
+/* ==========================================================================
+   Less to read at once: tabs, a summary that needs no tables, a one-line site card
+   ========================================================================== */
+
+.tabs {
+  display: flex; gap: 4px; margin: 0 0 22px; border-bottom: 2px solid var(--rule-strong);
+  position: sticky; top: var(--head); z-index: 25; background: rgba(244, 241, 232, 0.96); backdrop-filter: blur(6px);
+  margin-left: -36px; margin-right: -36px; padding: 8px 36px 0;
+}
+button.tab {
+  background: transparent; color: var(--ink-soft); border: 0; border-bottom: 3px solid transparent;
+  margin-bottom: -2px; padding: 10px 18px; font-size: 0.95rem; font-weight: 500; letter-spacing: 0;
+}
+button.tab:hover { background: var(--monsoon-wash); color: var(--monsoon-deep); }
+button.tab.on { color: var(--monsoon-deep); border-bottom-color: var(--laterite); font-weight: 600; background: transparent; }
+.panel[hidden] { display: none; }
+@media (max-width: 1040px) { .tabs { margin-left: -20px; margin-right: -20px; padding-left: 20px; padding-right: 20px; } }
+@media (max-width: 560px) { button.tab { padding: 10px 12px; font-size: 0.88rem; } }
+
+/* the nav chips sit just under the tabs, in the details panel only */
+.panel .jump { top: calc(var(--head) + 52px); }
+section.block { scroll-margin-top: calc(var(--head) + 110px); }
+
+.tiles-summary { margin: 18px 0 28px; }
+.tiles-summary .tile .v { font-size: 1.6rem; }
+
+h3.plain-h { font-size: 1.25rem; margin: 0 0 12px; letter-spacing: -0.01em; }
+ul.build, ul.know { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+ul.build li {
+  background: var(--card); border: 1px solid var(--rule); border-left: 3px solid var(--monsoon);
+  padding: 14px 16px; font-size: 1.02rem;
+}
+ul.build li span { display: block; margin-top: 3px; font-size: 0.88rem; color: var(--ink-soft); }
+ul.know li { padding: 10px 0; border-bottom: 1px dotted var(--rule-strong); font-size: 0.98rem; max-width: 70ch; }
+ul.know li strong { color: var(--monsoon-deep); }
+.cta { display: flex; gap: 12px; flex-wrap: wrap; margin: 10px 0 0; }
+.cta button { padding: 13px 22px; font-size: 0.95rem; }
+
+/* site card: a single line until asked */
+details.site-card { padding: 0; margin: 12px 0 18px; }
+details.site-card > summary { cursor: pointer; padding: 11px 14px; list-style: none; display: flex; flex-direction: column; gap: 1px; font-family: var(--font-display); font-weight: 600; font-size: 0.98rem; }
+details.site-card > summary::-webkit-details-marker { display: none; }
+details.site-card > summary em { font-family: var(--font-body); font-style: normal; font-weight: 400; font-size: 0.74rem; color: var(--monsoon); }
+details.site-card[open] > summary em { display: none; }
+details.site-card > dl { padding: 0 14px 12px; }
+
+@media print {
+  .tabs { display: none !important; }
+  .panel[hidden] { display: block !important; }
+}

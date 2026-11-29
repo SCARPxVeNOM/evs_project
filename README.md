@@ -43,7 +43,7 @@ Technology & Management. The original brief is `READMEgovind.pdf`.
 | **Risk assessment** | Daily stochastic simulation across 2,000 synthetic years: a reliability *distribution* and a 90%-confidence planning figure. |
 | **Forecast advisor** | Week-ahead actions from the live rain forecast and the current tank level. |
 | **Self-calibration** | Fits the delivery of a household's own roof from tank readings, then restates the guarantee. |
-| Interface | Sq ft or m² input, a short form with optional details, inline validation, a plain-language "In short" answer, section navigation, and a tank gauge for logging readings. Works on phones. |
+| Interface | Three tabs: a **Summary** in plain words (what to build, what it costs, how dependable), **Full details** with every table and chart, and **Keep it working** for live tracking. Areas in sq ft or m², a short form with optional details, inline validation, and a phone-friendly layout. |
 
 ---
 
@@ -59,12 +59,12 @@ An average hides the years in which a household is actually short of water. The
 risk assessment simulates the tank day by day over thousands of years and reports
 the figure a household can plan around:
 
-> *In 9 years out of 10 this design supplies at least 40% of your non-potable
+> *In 9 years out of 10 this design supplies at least 39% of your non-potable
 > demand from rainwater; the average year supplies 50%.*
 
 The figures above are a worked result of the model for a 111 m² RCC roof with a
-7,500 L tank in south Bengaluru, not a measurement. The same system is reported at 60% by the monthly
-balance; the daily simulation attributes about 10 percentage points of that to the
+7,500 L tank in south Bengaluru, not a measurement. The same system is reported at 61% by the monthly
+balance; the daily simulation attributes about 11 percentage points of that to the
 monthly time step, which lets a small tank use rain that a daily step shows
 overflowing. That bias was a documented limitation of the original model and is now
 quantified in every report.
@@ -102,7 +102,7 @@ or clogged filter appears as a factor below 1, and the guarantee is restated
 
 ```
 roof delivers 62% of the design assumption (90% range 51-74%)
-planning figure: 40% -> 27%
+planning figure: 39% -> 27%
 ```
 
 The fit is Bayesian and deliberately small: one parameter, a prior centred on the
@@ -177,7 +177,8 @@ Each simulated year is built in three steps:
    bad year and the real year-to-year spread, and keeps the site climate unchanged
    on average.
 2. **Wet and dry days.** Within each month a two-state Markov chain places wet days
-   in spells, with the count following the hobli's rainy-day normal.
+   in spells, with the count following the hobli's rainy-day normal. The spell
+   persistence is fitted to 30 years of daily rainfall (see below).
 3. **Daily depths.** The monthly total is split across the wet days with
    exponentially distributed weights, producing many modest days and a few heavy
    ones.
@@ -187,10 +188,38 @@ spill only when full) and vectorised across years, so 2,000 years run in roughly
 0.15 s. A warm-up year precedes each reported year, and results are reproducible
 for a given seed.
 
-The generator is calibrated to monthly and rainy-day statistics because no daily
-gauge record is vendored with the project. It reproduces the hobli annual total
-within about 1% and the rainy-day count within the tolerance asserted in the tests;
-extreme-day depths are plausible but not fitted to a daily record.
+#### How the generator is fitted
+
+`scripts/ingest_daily_rain.py` downloads 30 years (1991–2020) of daily rainfall at
+each of the 22 hobli centroids from the Open-Meteo historical archive (ERA5
+reanalysis; no key required) and vendors it in `data/raw/`, so the fit is
+reproducible offline. The generator's settings are then searched so that its output
+reproduces the archive's clustering of wet days, and written to
+`data/parameters.json` under `daily_generator` with the targets and what was achieved.
+
+| Statistic (pooled over 22 hoblis) | Archive | Generator | Fitted |
+|---|---|---|---|
+| Lag-1 autocorrelation of wet days | 0.400 | 0.408 | yes |
+| Mean wet-spell length (days) | 1.93 | 1.95 | yes |
+| Wet days per year | gauge count | gauge count | by construction |
+| Longest dry spell, median (days) | 96 | 74 | no |
+| Longest dry spell, 90th percentile (days) | 122 | 110 | no |
+| Wettest day as share of annual total, 90th pct | 0.077 | 0.145 | no |
+
+Two points matter for reading these honestly:
+
+- **The archive is not a gauge record.** At a south Bengaluru point it reads about
+  913 mm a year with 94 days of 2.5 mm or more, against roughly 820 mm and 48 days
+  from the KSNDMC and IMD data. It drizzles too often and is loose on totals, so
+  totals and rainy-day counts are never taken from it. Its wet-day threshold is
+  matched to the gauge count before any statistic is measured, and only scale-free
+  properties are fitted.
+- **Three statistics are reported but deliberately not fitted.** Reanalysis smooths
+  heavy storms, so its wettest-day share and depth spread are floors; the generator
+  is heavier-tailed, which is the safer direction for cloudburst risk. The depth
+  shape is therefore fixed at 1.0 rather than fitted. In the other direction, the
+  generator's dry spells are about 20 days shorter than the archive's at the median,
+  so **unmet-days figures may be somewhat optimistic**. The risk report says so.
 
 ### Calibration (`app/core/calibration.py`)
 
@@ -246,6 +275,7 @@ missing piece, which is the motivation for the self-calibration capability above
 | Hobli rainfall normals and seasonal split | KSNDMC telemetric gauges via [OpenCity](https://data.opencity.in/dataset/karnataka-annual-rainfall-districts-taluks-and-hoblis) | measured |
 | Month-by-month shape within each season | IMD 1991–2020 Bengaluru normals via [OpenCity](https://data.opencity.in/dataset/bengaluru-rainfall) | measured (city-wide) |
 | Dry-year pattern and analog years | IMD Bengaluru monthly records, 1901–2025 | measured |
+| Spell structure of daily rain | Open-Meteo archive (ERA5 reanalysis), 1991–2020, 22 hobli centroids | reanalysis; scale-free statistics only |
 | Soil classification | ISRIC SoilGrids 2.0 WRB class at each hobli centroid | measured, low confidence |
 | Infiltration rate | Texture-based typical rates, cross-checked against SoilGrids | reference estimate |
 | Groundwater depth and category | CGWB / India-WRIS 2022 | reference estimate |
@@ -269,6 +299,7 @@ Run in order; each script accepts `--check` to validate without writing.
 python scripts/ingest_city_monthly.py   # IMD monthly normals and dry-year pattern
 python scripts/ingest_ksndmc.py         # KSNDMC hobli normals
 python scripts/ingest_soilgrids.py      # ISRIC soil classification
+python scripts/ingest_daily_rain.py     # refit the daily generator (add --fetch to re-download)
 python -m ml.train --regenerate         # retrain; features have moved
 ```
 
@@ -375,7 +406,7 @@ can be reviewed without touching code. `RWH_DATA_DIR` overrides the data directo
 ## Testing
 
 ```bash
-python -m pytest -q      # 302 tests
+python -m pytest -q      # 310 tests
 ```
 
 `tests/test_guidelines.py` pins numbers to outside authorities (IS 15797, a CGWB
@@ -386,6 +417,9 @@ than snapshots:
 - `test_stochastic.py`: generated rain preserves the site climate; water is
   conserved; a larger tank never supplies less; results are deterministic for a
   seed; the daily model is less flattering than the monthly one.
+- `test_daily_fit.py`: the vendored archive is 30 years for all 22 hoblis; the fitted
+  generator reproduces the archive's spell statistics when recomputed from scratch; the
+  gauge rainy-day count is preserved; and the gaps the fit does not close stay disclosed.
 - `test_lifecycle.py`: the scalar single-day step matches the vectorised simulator
   exactly; calibration recovers a known roof factor (0.6, 1.0 and 1.25) from
   synthetic readings; dry intervals and full tanks carry no information; the
@@ -403,8 +437,10 @@ These are the ones that would change a decision.
 - **Nearest-centroid location lookup**, not point-in-polygon. A pin near a hobli
   border can match the neighbour. Every response reports the matched hobli and the
   distance, and warns past 6 km.
-- **The weather generator is not fitted to a daily record.** It matches monthly
-  totals and rainy-day counts. Heavy-day depths are plausible but unverified, so
+- **The weather generator is fitted to reanalysis, not a gauge record.** Totals and
+  rainy-day counts are the measured gauge values; spell clustering is fitted to 30
+  years of daily reanalysis. Its dry spells are shorter than the reanalysis's (unmet-days
+  figures may be optimistic) and its storm depths are unverified against gauges, so
   cloudburst figures are indicative.
 - **Analog years are city-wide.** The IMD record is for Bengaluru City and is
   applied to every hobli's own normals.
