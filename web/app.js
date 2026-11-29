@@ -21,6 +21,7 @@
     map: null,
     marker: null,
     lastReport: null,
+    unit: "sqft",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -115,7 +116,7 @@
     });
     $("open_area_type").value = params.defaults.open_area_type;
 
-    fillSelect($("house_type"), params.house_types, { row_house: "Row house" });
+    fillSelect($("house_type"), params.house_types, { independent: "Independent house", apartment: "Apartment", villa: "Villa", row_house: "Row house" });
     fillSelect($("water_source"), params.water_sources, {
       cauvery: "Cauvery piped supply",
       borewell: "Borewell",
@@ -123,12 +124,12 @@
       cauvery_and_borewell: "Cauvery + borewell",
     });
     fillSelect($("engine"), params.engine_modes, {
-      auto: "Rules, with the model checked against them",
+      auto: "Recommended: rules, cross-checked by the model",
       rules: "Rules only",
-      ml: "Trained classifier",
+      ml: "Trained model",
     });
 
-    $("daily_use_lpcd").placeholder = params.defaults.lpcd + " (norm)";
+    $("daily_use_lpcd").placeholder = params.defaults.lpcd + " (standard)";
     $("storage_design_days").placeholder = params.defaults.storage_design_days;
     $("meta-year").textContent = params.price_base_year;
   }
@@ -277,11 +278,55 @@
     return Number.isFinite(value) ? value : null;
   }
 
+  /* Areas are entered in sq ft by default - how Bengaluru measures a house - and
+     converted to m2 only when the request is built. */
+  const SQFT_PER_M2 = 10.7639;
+  const AREA_IDS = ["roof_area_m2", "open_area_m2", "plot_area_m2"];
+  const toM2 = (v) => (state.unit === "sqft" ? v / SQFT_PER_M2 : v);
+  const fromM2 = (v) => (state.unit === "sqft" ? v * SQFT_PER_M2 : v);
+
+  function areaM2(id) {
+    const v = numberOrNull(id);
+    return v == null ? null : toM2(v);
+  }
+
+  function showArea(id, m2) {
+    const v = fromM2(m2);
+    $(id).value = state.unit === "sqft" ? String(Math.round(v)) : String(Math.round(v * 10) / 10);
+  }
+
+  function updateConversion() {
+    const v = numberOrNull("roof_area_m2");
+    $("roof-conv").textContent =
+      v == null
+        ? ""
+        : state.unit === "sqft"
+        ? "≈ " + num(v / SQFT_PER_M2, 0) + " m²"
+        : "≈ " + num(v * SQFT_PER_M2, 0) + " sq ft";
+  }
+
+  function setUnit(unit) {
+    if (unit === state.unit) return;
+    const current = {};
+    AREA_IDS.forEach((id) => { current[id] = areaM2(id); });
+    state.unit = unit;
+    AREA_IDS.forEach((id) => { if (current[id] != null) showArea(id, current[id]); });
+    document.querySelectorAll(".area-unit").forEach((el) => {
+      el.textContent = unit === "sqft" ? "sq ft" : "m²";
+    });
+    document.querySelectorAll("#unit-switch button").forEach((b) => {
+      const on = b.dataset.unit === unit;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(on));
+    });
+    updateConversion();
+  }
+
   function buildPayload() {
     const payload = {
-      roof_area_m2: numberOrNull("roof_area_m2"),
+      roof_area_m2: areaM2("roof_area_m2"),
       roof_type: $("roof_type").value,
-      open_area_m2: numberOrNull("open_area_m2") || 0,
+      open_area_m2: areaM2("open_area_m2") || 0,
       open_area_type: $("open_area_type").value,
       household_size: numberOrNull("household_size"),
       house_type: $("house_type").value,
@@ -295,7 +340,7 @@
 
     const optional = {
       daily_use_lpcd: numberOrNull("daily_use_lpcd"),
-      plot_area_m2: numberOrNull("plot_area_m2"),
+      plot_area_m2: areaM2("plot_area_m2"),
       storage_design_days: numberOrNull("storage_design_days"),
     };
     Object.keys(optional).forEach((key) => {
@@ -739,14 +784,6 @@
 
   const TRACK_KEY = "rwh.system";
 
-  function savedSystem() {
-    try {
-      return window.localStorage.getItem(TRACK_KEY);
-    } catch (err) {
-      return null;
-    }
-  }
-
   function saveSystem(id) {
     try {
       if (id) window.localStorage.setItem(TRACK_KEY, id);
@@ -760,78 +797,106 @@
     if (!d.water_balance.tank_capacity_litres) return "";
     return (
       '<section class="block no-print" id="tracker">' +
-      sectionTitle("06", "Keep it working", "forecast advice and self-calibration") +
-      '<p class="fineprint" style="margin-top:0">Register this design to get weekly advice from the ' +
-      "live rain forecast, and to teach the model how your own roof really performs from tank readings. " +
-      "Only the pin (rounded to about 100 m) and the design are stored, with no name or address.</p>" +
+      sectionTitle("06", "Keep it working", "after you build") +
+      '<div class="track-intro"><p><strong>Once it is built, this keeps looking after it.</strong> ' +
+      "Tell us how full the tank is now and then, and we will warn you before heavy rain, tell you " +
+      "when the tank is running low, and check whether your roof delivers what the design expects.</p>" +
+      '<p class="fineprint">Saves your design and tank readings on this computer. We store the pin only to about ' +
+      "100 m, with no name or address.</p></div>" +
       '<div id="tracker-body"><button type="button" id="track-btn">Start tracking this system</button></div>' +
       "</section>"
     );
   }
 
-  function trackerPanel(system) {
+  function trackerPanel(system, count) {
     const cap = system.spec.tank_capacity_litres;
     return (
-      '<div class="track-grid">' +
-      '<div class="field"><label for="tk-date">Date</label>' +
+      '<div class="gauge-wrap">' +
+      '<div class="gauge" aria-hidden="true"><i id="gauge-fill" style="height:50%"></i>' +
+      '<b id="gauge-label">50%</b></div>' +
+      '<div class="gauge-controls">' +
+      '<label for="tk-pct">How full is the tank today? <span class="unit">(tank holds ' + num(cap) + " L)</span></label>" +
+      '<input type="range" id="tk-pct" min="0" max="100" step="5" value="50">' +
+      '<div class="presets" role="group" aria-label="Quick levels">' +
+      [["0", "Empty"], ["25", "¼"], ["50", "½"], ["75", "¾"], ["100", "Full"]]
+        .map((p) => '<button type="button" class="chip" data-p="' + p[0] + '">' + p[1] + "</button>")
+        .join("") +
+      "</div>" +
+      '<div class="field"><label for="tk-date">Reading date</label>' +
       '<input type="date" id="tk-date" value="' + new Date().toISOString().slice(0, 10) + '"></div>' +
-      '<div class="field"><label for="tk-pct">Tank level <span class="unit">(% of ' + num(cap) + " L)</span></label>" +
-      '<input type="number" id="tk-pct" min="0" max="100" step="1" placeholder="e.g. 60"></div>' +
+      '<button type="button" id="tk-log">Save this reading</button>' +
+      '<span class="fineprint" id="tk-count">' + count + " reading" + (count === 1 ? "" : "s") + " saved</span>" +
+      "</div></div>" +
+      '<div class="tk-cards">' +
+      '<div class="tk-card"><h4>What should I do this week?</h4>' +
+      "<p>Uses today's tank level and the rain forecast to flag overflow, low water and heavy rain.</p>" +
+      '<button type="button" class="ghost" id="tk-advice">Show this week\'s advice</button></div>' +
+      '<div class="tk-card"><h4>Is my roof performing as designed?</h4>' +
+      "<p>Compares your readings with the rain that actually fell. Works best with three or more readings over rainy weeks.</p>" +
+      '<button type="button" class="ghost" id="tk-fit">Check my roof</button></div>' +
       "</div>" +
-      '<div class="track-actions">' +
-      '<button type="button" id="tk-log">Log reading</button>' +
-      '<button type="button" class="ghost" id="tk-advice">This week\'s advice</button>' +
-      '<button type="button" class="ghost" id="tk-fit">Fit my roof</button>' +
-      '<button type="button" class="ghost" id="tk-forget">Forget this system</button>' +
-      "</div>" +
-      '<div id="tk-out" aria-live="polite"></div>'
+      '<div id="tk-out" aria-live="polite"></div>' +
+      '<p class="fineprint"><button type="button" class="linkish" id="tk-forget">Stop tracking and delete this system</button></p>'
     );
   }
 
+  const PRIORITY = {
+    high: ["Do now", "bad"],
+    medium: ["Soon", "info"],
+    info: ["For your information", "ok"],
+  };
+
   function adviceHTML(a) {
-    const tone = { high: "bad", medium: "info", info: "ok" };
     const actions = a.actions
-      .map(
-        (x) =>
-          '<div class="callout ' + (tone[x.priority] || "info") + '">' + esc(x.message) + "</div>"
-      )
+      .map((x) => {
+        const label = PRIORITY[x.priority] || PRIORITY.info;
+        return (
+          '<div class="callout ' + label[1] + '"><span class="badge">' + label[0] + "</span> " +
+          esc(x.message) + "</div>"
+        );
+      })
       .join("");
-    const rows = a.projection
-      .map(
-        (p) =>
-          "<tr><td>" + esc(p.date) + '</td><td class="n">' + num(p.forecast_rain_mm, 1) + '</td><td class="n">' +
-          (p.rain_probability_pct === null ? "—" : num(p.rain_probability_pct, 0) + "%") +
-          '</td><td class="n">' + num(p.tank_level_litres) + '</td><td class="n">' + num(p.tank_level_pct) +
-          '%</td><td class="n">' + num(p.overflow_litres) + "</td></tr>"
-      )
+    const bars = a.projection
+      .map((p) => {
+        const day = new Date(p.date + "T00:00:00").toLocaleDateString("en-IN", { weekday: "short" });
+        return (
+          '<div class="bar" title="' + esc(p.date) + ": tank " + num(p.tank_level_litres) + " L, rain " +
+          num(p.forecast_rain_mm, 1) + " mm" + (p.overflow_litres ? ", overflow " + num(p.overflow_litres) + " L" : "") + '">' +
+          '<span class="rain">' + (p.forecast_rain_mm >= 1 ? num(p.forecast_rain_mm, 0) + " mm" : "&nbsp;") + "</span>" +
+          '<div class="col"><i style="height:' + Math.max(2, p.tank_level_pct) + "%\"></i></div>" +
+          '<span class="pct">' + num(p.tank_level_pct) + "%</span><span class=\"day\">" + esc(day) + "</span></div>"
+        );
+      })
       .join("");
     return (
       actions +
-      '<p class="fineprint">Tank level from ' + esc(a.tank_level_source) + " · about " +
-      num(a.days_of_supply_without_rain, 1) + " days of supply with no rain · roof factor applied " +
-      num(a.roof_efficiency_scale_applied, 2) + "</p>" +
-      '<div class="table-wrap"><table class="data"><caption>Projected tank, litres</caption>' +
-      "<thead><tr><th>Day</th><th class='n'>Rain mm</th><th class='n'>Chance</th><th class='n'>Tank L</th>" +
-      "<th class='n'>Tank %</th><th class='n'>Overflow L</th></tr></thead><tbody>" + rows + "</tbody></table></div>" +
-      '<p class="fineprint">' + esc(a.note) + " " + esc(a.forecast_source) + ".</p>"
+      '<div class="spark" aria-label="Projected tank level by day">' + bars + "</div>" +
+      '<p class="fineprint">Tank level taken from your ' + esc(a.tank_level_source) + ". About " +
+      num(a.days_of_supply_without_rain, 1) + " days of supply if no rain falls. " + esc(a.note) + "</p>"
     );
   }
 
   function calibrationHTML(res) {
     const c = res.calibration;
+    if (c.status !== "fitted") {
+      return (
+        '<div class="callout ok"><strong>Not enough readings yet.</strong> ' + esc(c.interpretation) +
+        " Keep logging the tank level every week or two through the rains.</div>"
+      );
+    }
+    const k = c.roof_efficiency_scale;
+    const tone = c.credible_interval_90[0] <= 1 && c.credible_interval_90[1] >= 1 ? "ok" : k < 1 ? "bad" : "info";
     let out =
-      '<div class="callout ' + (c.status === "fitted" ? "info" : "ok") + '"><strong>' +
-      (c.status === "fitted"
-        ? "Your roof delivers " + num(c.roof_efficiency_scale * 100, 0) + "% of the design assumption " +
-          "(90% range " + num(c.credible_interval_90[0] * 100, 0) + "–" + num(c.credible_interval_90[1] * 100, 0) + "%).</strong> "
-        : "Not enough data yet.</strong> ") +
-      esc(c.interpretation) + "</div>";
+      '<div class="callout ' + tone + '"><strong>Your roof delivers about ' + num(k * 100, 0) +
+      "% of what the design assumed</strong> (likely range " + num(c.credible_interval_90[0] * 100, 0) +
+      "–" + num(c.credible_interval_90[1] * 100, 0) + "%). " + esc(c.interpretation) + "</div>";
     if (c.guarantee_after) {
       out +=
-        '<p class="fineprint">Planning figure before: ' + num(c.guarantee_before.reliability_pct, 0) +
-        "% · after fitting your readings: " + num(c.guarantee_after.reliability_pct, 0) +
-        "%. Fitted from " + c.intervals_used + " usable interval(s); typical error fell from " +
-        num(c.rmse_litres_with_design_assumption) + " L to " + num(c.rmse_litres_after_fit) + " L.</p>";
+        '<p class="fineprint">What this means for you: the planning figure moves from ' +
+        num(c.guarantee_before.reliability_pct, 0) + "% to " + num(c.guarantee_after.reliability_pct, 0) +
+        "% of non-potable demand in 9 years out of 10. Based on " + c.intervals_used +
+        " usable interval(s); typical error fell from " + num(c.rmse_litres_with_design_assumption) +
+        " L to " + num(c.rmse_litres_after_fit) + " L.</p>";
     }
     return out;
   }
@@ -839,31 +904,43 @@
   async function wireTracker() {
     const body = $("tracker-body");
     if (!body) return;
-    const out = () => $("tk-out");
-    const say = (html) => { out().innerHTML = html; };
+    const say = (html) => { $("tk-out").innerHTML = html; };
     const fail = (err) => say('<div class="error">' + esc(err.message) + "</div>");
+    const busy = (btn, text, work) => async () => {
+      const label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = text;
+      try { await work(); } catch (err) { fail(err); } finally { btn.disabled = false; btn.textContent = label; }
+    };
 
     async function open(id) {
       const system = await getJSON("/api/systems/" + id);
-      body.innerHTML = trackerPanel(system);
-      $("tk-log").addEventListener("click", async () => {
-        try {
-          const level = numberOrNull("tk-pct");
-          if (level === null) return say('<div class="error">Enter the tank level in percent.</div>');
-          await postJSON("/api/systems/" + id + "/readings", {
-            date: $("tk-date").value, tank_level_pct: level,
-          });
-          say('<div class="callout ok">Reading saved.</div>');
-        } catch (err) { fail(err); }
-      });
-      $("tk-advice").addEventListener("click", async () => {
-        try { say("Checking the forecast…"); say(adviceHTML(await getJSON("/api/systems/" + id + "/advisory"))); }
-        catch (err) { fail(err); }
-      });
-      $("tk-fit").addEventListener("click", async () => {
-        try { say("Replaying the rain…"); say(calibrationHTML(await postJSON("/api/systems/" + id + "/calibrate", {}))); }
-        catch (err) { fail(err); }
-      });
+      const existing = await getJSON("/api/systems/" + id + "/readings");
+      body.innerHTML = trackerPanel(system, existing.count);
+
+      const slider = $("tk-pct");
+      const sync = () => {
+        $("gauge-fill").style.height = slider.value + "%";
+        $("gauge-label").textContent = slider.value + "%";
+      };
+      slider.addEventListener("input", sync);
+      body.querySelectorAll(".chip").forEach((chip) =>
+        chip.addEventListener("click", () => { slider.value = chip.dataset.p; sync(); })
+      );
+
+      $("tk-log").addEventListener("click", busy($("tk-log"), "Saving…", async () => {
+        const res = await postJSON("/api/systems/" + id + "/readings", {
+          date: $("tk-date").value, tank_level_pct: Number(slider.value),
+        });
+        $("tk-count").textContent = res.readings + " reading" + (res.readings === 1 ? "" : "s") + " saved";
+        say('<div class="callout ok">Saved: tank about ' + slider.value + "% full on " + esc($("tk-date").value) + ".</div>");
+      }));
+      $("tk-advice").addEventListener("click", busy($("tk-advice"), "Checking the forecast…", async () => {
+        say(adviceHTML(await getJSON("/api/systems/" + id + "/advisory")));
+      }));
+      $("tk-fit").addEventListener("click", busy($("tk-fit"), "Replaying the rain…", async () => {
+        say(calibrationHTML(await postJSON("/api/systems/" + id + "/calibrate", {})));
+      }));
       $("tk-forget").addEventListener("click", async () => {
         try {
           await getJSON("/api/systems/" + id, { method: "DELETE" });
@@ -878,16 +955,117 @@
     if (start) {
       start.addEventListener("click", async () => {
         start.disabled = true;
+        start.textContent = "Setting up…";
         try {
           const created = await postJSON("/api/systems", state.lastPayload);
           saveSystem(created.system.id);
           await open(created.system.id);
         } catch (err) {
           start.disabled = false;
+          start.textContent = "Start tracking this system";
           body.insertAdjacentHTML("beforeend", '<div class="error">' + esc(err.message) + "</div>");
         }
       });
     }
+  }
+
+  /* ------------------------------------------------------ bottom line, nav */
+
+  /** The answer in three plain sentences, before any table. */
+  function renderBottomLine(d) {
+    const rec = d.recommendation;
+    const bal = d.water_balance;
+    const risk = d.risk_assessment;
+    const cost = d.cost;
+    const sav = d.savings;
+
+    if (rec.label === "not_recommended") {
+      return (
+        '<section class="block bottomline warn"><span class="label">In short</span>' +
+        "<h3>Rainwater harvesting is probably not worth building here</h3>" +
+        "<p>" + esc((d.summary && d.summary[0]) || "The roof is too small for a worthwhile system.") + "</p></section>"
+      );
+    }
+
+    const parts = [];
+    if (bal.tank_capacity_litres && risk) {
+      parts.push(
+        "In a typical year rainwater can cover about <strong>" + num(risk.reliability_pct.mean, 0) +
+        "%</strong> of the water you use for toilets, washing and the garden, and at least <strong>" +
+        num(risk.guarantee.reliability_pct, 0) + "%</strong> in 9 years out of 10."
+      );
+    }
+    if (bal.annual_recharge_litres > 0) {
+      parts.push(
+        "About <strong>" + kl(bal.annual_recharge_litres) + " kL</strong> a year goes back into the ground."
+      );
+    }
+    if (cost.total_capital_cost_inr) {
+      let line =
+        "Expect to spend roughly <strong>" + rupees(cost.indicative_range_inr[0]) + " to " +
+        rupees(cost.indicative_range_inr[1]) + "</strong>.";
+      if (sav) {
+        line += sav.pays_back_within_life
+          ? " It pays for itself in about <strong>" + num(sav.payback_years, 0) + " years</strong>."
+          : " It will not pay for itself in money terms; the benefit is water security and recharging the aquifer.";
+      }
+      parts.push(line);
+    }
+
+    return (
+      '<section class="block bottomline"><span class="label">In short</span>' +
+      "<h3>" + esc(rec.title) + "</h3>" +
+      parts.map((x) => "<p>" + x + "</p>").join("") +
+      '<p class="fineprint">This is a planning estimate. Scroll down for how it was worked out.</p></section>'
+    );
+  }
+
+  const NAV_LABELS = {
+    "Why this structure": "Why",
+    "What to build": "What to build",
+    "Supply against demand": "Supply",
+    "If the monsoon is weak": "Dry year",
+    "How often it falls short": "Reliability",
+    "Keep it working": "Keep tracking",
+    "Cost and saving": "Cost",
+    "Byelaw check": "Byelaw",
+    "Upkeep and limits": "Upkeep",
+  };
+
+  let navObserver = null;
+
+  function buildJumpNav() {
+    const nav = $("jump");
+    if (!nav) return;
+    if (navObserver) navObserver.disconnect();
+    const sections = [...document.querySelectorAll("#report section.block")].filter(
+      (sec) => !sec.closest(".fold") && sec.querySelector(".section-title h3") && NAV_LABELS[sec.querySelector(".section-title h3").textContent]
+    );
+    nav.innerHTML = sections
+      .map((sec, i) => {
+        sec.id = "sec-" + i;
+        return '<a href="#sec-' + i + '" data-t="sec-' + i + '">' + NAV_LABELS[sec.querySelector(".section-title h3").textContent] + "</a>";
+      })
+      .join("");
+    nav.querySelectorAll("a").forEach((a) =>
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        const target = $(a.dataset.t);
+        if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      })
+    );
+    if (!("IntersectionObserver" in window)) return;
+    navObserver = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((en) => {
+          if (en.isIntersecting) {
+            nav.querySelectorAll("a").forEach((a) => a.classList.toggle("on", a.dataset.t === en.target.id));
+          }
+        });
+      },
+      { rootMargin: "-30% 0px -60% 0px" }
+    );
+    sections.forEach((sec) => navObserver.observe(sec));
   }
 
   function renderCost(d) {
@@ -1098,12 +1276,15 @@
       (site.bbmp_zone ? " · BBMP " + esc(site.bbmp_zone) + " zone" : "") +
       " · " + esc(now) + "</span></div>" +
       '<div class="spacer no-print">' +
+      '<button type="button" class="ghost mobile-only" id="edit-btn">Edit my inputs</button> ' +
       '<button type="button" class="ghost" id="print-btn">Print this sheet</button></div>' +
-      "</div>";
+      "</div>" +
+      '<nav class="jump no-print" id="jump" aria-label="Sections"></nav>';
 
     $("empty-state").hidden = true;
     $("report").innerHTML =
       head +
+      renderBottomLine(d) +
       renderHeadline(d) +
       renderWhy(d) +
       renderSpecs(d) +
@@ -1113,7 +1294,9 @@
       renderTracker(d) +
       renderCost(d) +
       renderByelaw(d) +
+      '<details class="fold"><summary>Technical detail: how the structure was chosen</summary>' +
       renderModel(d) +
+      "</details>" +
       renderNotes(d) +
       '<div class="sheet-foot">' +
       rainfallProvenance(site) +
@@ -1121,7 +1304,10 @@
       "reference estimates, not site measurements. Boundaries and basemap from OpenStreetMap. " +
       "Generated by the recommendation engine v" + esc(d.meta.app_version) + ".</div>";
 
+    buildJumpNav();
     wireTracker();
+    const editBtn = $("edit-btn");
+    if (editBtn) editBtn.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
     const printBtn = $("print-btn");
     if (printBtn) printBtn.addEventListener("click", () => window.print());
 
@@ -1137,26 +1323,164 @@
 
   /* --------------------------------------------------------------- events */
 
+  /* ------------------------------------------------------ validation */
+
+  function clearErrors() {
+    document.querySelectorAll(".field-error").forEach((el) => { el.hidden = true; });
+    document.querySelectorAll(".invalid").forEach((el) => el.classList.remove("invalid"));
+  }
+
+  function fieldError(id, message) {
+    const el = $(id + "-error");
+    if (el) { el.textContent = message; el.hidden = false; }
+    $(id).classList.add("invalid");
+  }
+
+  function locationError(message) {
+    $("loc-error").textContent = message;
+    $("loc-error").hidden = false;
+    $("pin-readout").classList.add("invalid");
+  }
+
+  /** Returns the first element that needs attention, or null if the form is fine. */
+  function validate(payload) {
+    clearErrors();
+    let first = null;
+    if (!payload.lat && !payload.hobli) {
+      locationError("Click the map to drop a pin on your house, or pick your area below.");
+      first = $("pin-readout");
+    }
+    if (!payload.roof_area_m2 || payload.roof_area_m2 <= 0) {
+      fieldError("roof_area_m2", "Enter your roof area. A 30×40 ft house is about 1,200 sq ft.");
+      first = first || $("roof_area_m2");
+    }
+    if (!payload.household_size || payload.household_size < 1) {
+      fieldError("household_size", "Enter how many people live in the house.");
+      first = first || $("household_size");
+    }
+    return first;
+  }
+
+  /* --------------------------------------------------------- remembering */
+
+  const FORM_KEY = "rwh.form";
+  const REMEMBERED = [
+    "roof_area_m2", "roof_type", "open_area_m2", "open_area_type", "household_size",
+    "house_type", "daily_use_lpcd", "water_source", "existing_storage_litres",
+    "plot_area_m2", "slope_pct", "storage_design_days", "engine", "hobli",
+  ];
+
+  function rememberForm() {
+    try {
+      const data = { unit: state.unit, has_borewell: $("has_borewell").checked, new_building: $("new_building").checked };
+      REMEMBERED.forEach((id) => { data[id] = $(id).value; });
+      window.localStorage.setItem(FORM_KEY, JSON.stringify(data));
+    } catch (err) { /* private mode */ }
+  }
+
+  function restoreForm() {
+    try {
+      const data = JSON.parse(window.localStorage.getItem(FORM_KEY) || "null");
+      if (!data) return false;
+      if (data.unit && data.unit !== state.unit) setUnit(data.unit);
+      REMEMBERED.forEach((id) => {
+        if (data[id] != null && $(id).querySelector !== undefined) $(id).value = data[id];
+      });
+      $("has_borewell").checked = !!data.has_borewell;
+      $("new_building").checked = !!data.new_building;
+      if ($("hobli").value) {
+        $("pin-coords").textContent = "using hobli centroid";
+        $("pin-hint").textContent = $("hobli").value;
+        loadSite();
+      }
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function setDefaults() {
+    showArea("roof_area_m2", 1200 / SQFT_PER_M2);
+    showArea("open_area_m2", 400 / SQFT_PER_M2);
+    showArea("plot_area_m2", 2400 / SQFT_PER_M2);
+    $("household_size").value = 4;
+    $("existing_storage_litres").value = 0;
+    $("slope_pct").value = 2;
+    $("daily_use_lpcd").value = "";
+    $("storage_design_days").value = "";
+    $("has_borewell").checked = false;
+    $("new_building").checked = false;
+    if (state.params) {
+      $("roof_type").value = state.params.defaults.roof_type;
+      $("open_area_type").value = state.params.defaults.open_area_type;
+    }
+    updateConversion();
+  }
+
+  /* ------------------------------------------------------------- actions */
+
+  function useExample() {
+    setUnit("sqft");
+    setDefaults();
+    $("household_size").value = 4;
+    $("water_source").value = "cauvery_and_borewell";
+    $("has_borewell").checked = true;
+    setPin(12.9352, 77.6245);
+    if (state.map) state.map.setView([12.9352, 77.6245], 12);
+    clearErrors();
+    $("site-form").requestSubmit();
+  }
+
+  function useMyLocation() {
+    if (!navigator.geolocation) {
+      locationError("Your browser cannot share its location. Click the map instead.");
+      return;
+    }
+    const btn = $("locate-btn");
+    btn.disabled = true;
+    btn.textContent = "Locating…";
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        btn.disabled = false;
+        btn.textContent = "Use my location";
+        const box = state.params && state.params.bounding_box;
+        const { latitude: lat, longitude: lon } = pos.coords;
+        if (box && (lat < box.min_lat || lat > box.max_lat || lon < box.min_lon || lon > box.max_lon)) {
+          locationError("You appear to be outside the Bengaluru area this tool covers. Click the map to choose a spot.");
+          return;
+        }
+        clearErrors();
+        setPin(lat, lon);
+        if (state.map) state.map.setView([lat, lon], 13);
+      },
+      () => {
+        btn.disabled = false;
+        btn.textContent = "Use my location";
+        locationError("We could not get your location. Click the map instead.");
+      },
+      { timeout: 8000 }
+    );
+  }
+
   async function onSubmit(event) {
     event.preventDefault();
     const payload = buildPayload();
-
-    if (!payload.lat && !payload.hobli) {
-      showError("Set a pin on the map or choose a hobli first.");
-      return;
-    }
-    if (!payload.roof_area_m2 || payload.roof_area_m2 <= 0) {
-      showError("Enter the roof area in square metres.");
-      return;
-    }
-    if (!payload.household_size || payload.household_size < 1) {
-      showError("Enter how many people live in the house.");
+    const problem = validate(payload);
+    if (problem) {
+      problem.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (problem.focus && problem.tagName !== "DIV") problem.focus({ preventScroll: true });
       return;
     }
 
+    rememberForm();
     const button = $("submit-btn");
     button.disabled = true;
-    button.textContent = "Working…";
+    button.textContent = "Working it out…";
+    $("empty-state").hidden = true;
+    $("report").innerHTML =
+      '<div class="loading" role="status"><span class="drop"></span>' +
+      "<p><strong>Working out your recommendation…</strong><br>" +
+      "Checking rainfall, soil and groundwater for your area, then simulating 2,000 years of Bengaluru rain.</p></div>";
     try {
       state.lastPayload = payload;
       renderReport(await postJSON("/api/recommend", payload));
@@ -1164,12 +1488,13 @@
       showError(err.message);
     } finally {
       button.disabled = false;
-      button.textContent = "Get recommendation";
+      button.textContent = "Get my recommendation";
     }
   }
 
   function onReset() {
     $("site-form").reset();
+    clearErrors();
     state.lat = null;
     state.lon = null;
     if (state.marker && state.map) {
@@ -1181,6 +1506,8 @@
     $("site-card").hidden = true;
     $("report").innerHTML = "";
     $("empty-state").hidden = false;
+    setDefaults();
+    try { window.localStorage.removeItem(FORM_KEY); } catch (err) { /* private mode */ }
   }
 
   /* ----------------------------------------------------------------- init */
@@ -1198,10 +1525,24 @@
     window.addEventListener("resize", syncHeaderHeight);
     $("site-form").addEventListener("submit", onSubmit);
     $("reset-btn").addEventListener("click", onReset);
+    $("example-btn").addEventListener("click", useExample);
+    $("example-btn-2").addEventListener("click", useExample);
+    $("locate-btn").addEventListener("click", useMyLocation);
+    document.querySelectorAll("#unit-switch button").forEach((b) =>
+      b.addEventListener("click", () => { setUnit(b.dataset.unit); rememberForm(); })
+    );
+    $("site-form").addEventListener("input", (e) => {
+      e.target.classList.remove("invalid");
+      const err = $(e.target.id + "-error");
+      if (err) err.hidden = true;
+      if (e.target.id === "roof_area_m2") updateConversion();
+      rememberForm();
+    });
     $("hobli").addEventListener("change", () => {
       if ($("hobli").value) {
         state.lat = null;
         state.lon = null;
+        clearErrors();
         $("pin-coords").textContent = "using hobli centroid";
         $("pin-hint").textContent = $("hobli").value;
         if (state.marker && state.map) {
@@ -1230,6 +1571,10 @@
       );
       return;
     }
+
+    setDefaults();
+    restoreForm();
+    updateConversion();
 
     try {
       const model = await getJSON("/api/model");

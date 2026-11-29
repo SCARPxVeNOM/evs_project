@@ -43,6 +43,7 @@ Technology & Management. The original brief is `READMEgovind.pdf`.
 | **Risk assessment** | Daily stochastic simulation across 2,000 synthetic years: a reliability *distribution* and a 90%-confidence planning figure. |
 | **Forecast advisor** | Week-ahead actions from the live rain forecast and the current tank level. |
 | **Self-calibration** | Fits the delivery of a household's own roof from tank readings, then restates the guarantee. |
+| Interface | Sq ft or m² input, a short form with optional details, inline validation, a plain-language "In short" answer, section navigation, and a tank gauge for logging readings. Works on phones. |
 
 ---
 
